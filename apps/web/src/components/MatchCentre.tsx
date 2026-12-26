@@ -77,6 +77,11 @@ export function MatchCentre({ matchId }: { matchId: string }) {
   const [askBusy, setAskBusy] = useState(false);
   const [listening, setListening] = useState(false);
 
+  // Innings summary (Extra)
+  const [summaryHighlights, setSummaryHighlights] = useState<string[] | null>(null);
+  const [summaryBusy, setSummaryBusy] = useState(false);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+
   // Admin simulate
   const [simBusy, setSimBusy] = useState(false);
   const [simMsg, setSimMsg] = useState<string | null>(null);
@@ -471,6 +476,27 @@ export function MatchCentre({ matchId }: { matchId: string }) {
     await Notification.requestPermission();
   }
 
+  async function handleLoadSummary() {
+    setSummaryBusy(true);
+    setSummaryError(null);
+    try {
+      const res = await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/summary`);
+      const data = (await res.json()) as {
+        summary?: { highlights?: string[] };
+        error?: string;
+      };
+      if (!res.ok || !data.summary?.highlights) {
+        setSummaryError(data.error ?? "Could not load innings summary.");
+        return;
+      }
+      setSummaryHighlights(data.summary.highlights);
+    } catch {
+      setSummaryError("Network error loading summary.");
+    } finally {
+      setSummaryBusy(false);
+    }
+  }
+
   return (
     <main className="container">
       <div aria-live="polite" className="sr-only">
@@ -690,6 +716,31 @@ export function MatchCentre({ matchId }: { matchId: string }) {
               <div className="banner ok" style={{ marginTop: 10 }}>
                 {askAnswer}
               </div>
+            )}
+          </section>
+
+          <section className="card" aria-label="AI Innings Summary">
+            <h2>
+              <span>Innings Summary (3 Highlights)</span>
+              <button
+                type="button"
+                onClick={() => void handleLoadSummary()}
+                disabled={summaryBusy}
+              >
+                {summaryBusy ? "Loading…" : summaryHighlights ? "Refresh" : "Generate Summary"}
+              </button>
+            </h2>
+            {summaryError && <div className="banner error">{summaryError}</div>}
+            {summaryHighlights ? (
+              <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6, fontSize: "0.9rem" }}>
+                {summaryHighlights.map((h, idx) => (
+                  <li key={idx}>{h}</li>
+                ))}
+              </ul>
+            ) : (
+              <p style={{ margin: 0, color: "var(--muted)", fontSize: "0.85rem" }}>
+                Fact-checked highlights generated strictly from current match data.
+              </p>
             )}
           </section>
         </div>

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   allowedNumbersFromFacts,
   buildDeterministicAnswer,
+  buildDeterministicInningsSummary,
   computeMatchFacts,
   detectIntentFallback,
   validateAnswerNumbers,
@@ -59,5 +60,16 @@ describe("facts and Ask validation", () => {
     const answer = buildDeterministicAnswer("score", facts);
     expect(answer).toContain("15/1");
     expect(answer).toContain("1.0");
+  });
+
+  it("builds fact-checked 3-highlight innings summary", () => {
+    const facts = computeMatchFacts(sampleBalls);
+    const summary = buildDeterministicInningsSummary(facts);
+    expect(summary.highlights).toHaveLength(3);
+    expect(summary.source).toBe("facts");
+    const allowed = allowedNumbersFromFacts(facts);
+    for (const h of summary.highlights) {
+      expect(validateAnswerNumbers(h, allowed).valid).toBe(true);
+    }
   });
 });

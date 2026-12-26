@@ -11,6 +11,7 @@ import {
   SimulateRequestSchema,
   allowedNumbersFromFacts,
   buildDeterministicAnswer,
+  buildDeterministicInningsSummary,
   computeMatchFacts,
   deriveMatchState,
   detectIntentFallback,
@@ -518,6 +519,96 @@ export function createApp(llm: LLMProvider) {
     }
 
     res.json({ answer: deterministicAnswer, source: "facts" });
+  });
+
+  // Extra: Fact-checked AI innings summary with 3 highlights
+  app.get("/api/matches/:id/summary", async (req: Request, res: Response) => {
+    const matchId = String(req.params.id ?? "").trim();
+    const balls = await getAllBallsForMatch(matchId);
+    const facts = computeMatchFacts(balls);
+    const fallbackSummary = buildDeterministicInningsSummary(facts);
+
+    if (llm.name === "fallback" || facts.legalBalls === 0) {
+      res.json({ summary: fallbackSummary });
+      return;
+    }
+
+    const raw = await llm.complete({
+      system:
+        'Summarize this cricket innings in EXACTLY 3 concise highlight sentences as a JSON array of 3 strings. Use ONLY numbers present in the facts JSON. Never invent numbers.',
+      user: JSON.stringify({
+        innings: facts.innings,
+        score: facts.score,
+        wickets: facts.wickets,
+        overs: facts.overs,
+        runRate: facts.runRate,
+        fours: facts.fours,
+        sixes: facts.sixes,
+        extras: facts.extras,
+        topOverNumber: facts.topOverNumber,
+        topOverRuns: facts.topOverRuns,
+        powerplayRuns: facts.powerplayRuns,
+        powerplayWickets: facts.powerplayWickets,
+      }),
+      maxTokens: 180,
+      temperature: 0.2,
+    });
+
+    if (raw) {
+      try {
+        const jsonCandidate = raw.match(/\[[\s\S]*\]/)?.[0];
+        const parsedArr = jsonCandidate ? (JSON.parse(jsonCandidate) as unknown) : null;
+        if (
+          Array.isArray(parsedArr) &&
+          parsedArr.length === 3 &&
+          parsedArr.every((s) => typeof s === "string" && s.trim().length > 0)
+        ) {
+          const allowed = allowedNumbersFromFacts(facts);
+          const allValid = parsedArr.every((line) => validateAnswerNumbers(line, allowed).valid);
+          if (allValid) {
+            res.json({
+              summary: {
+                ...fallbackSummary,
+                highlights: [parsedArr[0], parsedArr[1], parsedArr[2]],
+                source: "llm_verified",
+              },
+            });
+            return;
+          }
+          logger.warn({ matchId }, "Rejected LLM innings summary due to unverified numbers");
+        }
+      } catch {
+        // Fallback to deterministic factual summary
+      }
+    }
+
+    res.json({ summary: fallbackSummary });
+  });
+
+  // Extra: Store Web Push subscription for wicket alerts
+  app.post("/api/matches/:id/push/subscribe", async (req: Request, res: Response) => {
+    const matchId = String(req.params.id ?? "").trim();
+    const body = req.body as {
+      endpoint?: unknown;
+      keys?: { p256dh?: unknown; auth?: unknown };
+    };
+    const endpoint = typeof body?.endpoint === "string" ? body.endpoint.trim() : "";
+    const p256dh = typeof body?.keys?.p256dh === "string" ? body.keys.p256dh.trim() : "";
+    const auth = typeof body?.keys?.auth === "string" ? body.keys.auth.trim() : "";
+    if (!endpoint || !p256dh || !auth) {
+      res.status(400).json({ error: "Invalid push subscription payload" });
+      return;
+    }
+
+    await pool.query(
+      `INSERT INTO push_subscriptions (match_id, endpoint, p256dh, auth)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (endpoint) DO UPDATE
+       SET match_id = EXCLUDED.match_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth`,
+      [matchId, endpoint, p256dh, auth],
+    );
+
+    res.status(201).json({ subscribed: true });
   });
 
   // Contract: POST /api/matches/:id/simulate (admin only)

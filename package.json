@@ -12,6 +12,9 @@
     "build:shared": "npm run build --workspace=packages/shared",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:contract": "node scripts/contract-test.mjs",
+    "test:load": "node scripts/load-test.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "docker:infra": "docker compose up -d postgres redis"

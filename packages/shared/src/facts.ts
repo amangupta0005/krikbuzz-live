@@ -233,3 +233,33 @@ export function buildDeterministicAnswer(
       return "I can only answer questions about the current match facts: score, run rate, wickets, boundaries, extras, powerplay, last over, top over, or a specific over.";
   }
 }
+
+export interface InningsSummary {
+  innings: number;
+  score: number;
+  wickets: number;
+  overs: string;
+  runRate: number;
+  highlights: [string, string, string];
+  source: "facts" | "llm_verified";
+}
+
+export function buildDeterministicInningsSummary(facts: MatchFacts): InningsSummary {
+  const h1 = `Innings ${facts.innings} stands at ${facts.score}/${facts.wickets} after ${facts.overs} overs (run rate ${facts.runRate.toFixed(2)}).`;
+  const h2 =
+    facts.perOver.length > 0
+      ? `Top over so far: Over ${facts.topOverNumber} yielded ${facts.topOverRuns} runs (powerplay: ${facts.powerplayRuns}/${facts.powerplayWickets}).`
+      : `Waiting for completed overs to identify peak scoring moments.`;
+  const h3 = `Boundary count: ${facts.fours} fours and ${facts.sixes} sixes, with ${facts.extras} extras conceded.`;
+
+  return {
+    innings: facts.innings,
+    score: facts.score,
+    wickets: facts.wickets,
+    overs: facts.overs,
+    runRate: facts.runRate,
+    highlights: [h1, h2, h3],
+    source: "facts",
+  };
+}
+
