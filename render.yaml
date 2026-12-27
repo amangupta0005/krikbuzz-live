@@ -17,7 +17,7 @@ services:
     runtime: node
     region: singapore
     plan: free
-    buildCommand: npm ci && npm run build --workspace=packages/shared && npm run build --workspace=apps/server
+    buildCommand: npm ci --include=dev && npm run build --workspace=packages/shared && npm run build --workspace=apps/server
     startCommand: npm start --workspace=apps/server
     healthCheckPath: /api/health
     envVars:
@@ -68,7 +68,7 @@ services:
     runtime: node
     region: singapore
     plan: free
-    buildCommand: npm ci && npm run build --workspace=packages/shared && npm run build --workspace=apps/server
+    buildCommand: npm ci --include=dev && npm run build --workspace=packages/shared && npm run build --workspace=apps/server
     startCommand: npm start --workspace=apps/server
     healthCheckPath: /api/health
     envVars:
