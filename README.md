@@ -75,15 +75,25 @@ On Windows PowerShell, set env vars before the command (e.g. `$env:PORT=4001; $e
 - `POST /api/matches/:id/ask` `{question}` → `{"answer":"..."}`
 - `POST /api/matches/:id/simulate` (admin only)
 
+## Live Deployments (Free Tier)
+
+- **Web App (Vercel):** https://krikbuzz-live-zeta-three.vercel.app
+- **API Server 1 (Render, Singapore):** https://krikbuzz-server-1.onrender.com (`wss://krikbuzz-server-1.onrender.com/ws`)
+- **API Server 2 (Render, Singapore):** https://krikbuzz-server-2.onrender.com (`wss://krikbuzz-server-2.onrender.com/ws`)
+- **Database & Redis:** Render Postgres + Render Key Value (`free`, `singapore`)
+- **Embedded Simulator:** `RUN_SIMULATOR=true` inside both servers with Redis lease lock (`sim:lock:demo`, `1.8s` TTL, `< 3s` failover)
+
 ## Verification
 
-- **Unit tests**: `npm test` (17/17 passed across 3 files)
-- **Contract tests**: `node scripts/contract-test.mjs` (all passed with live Postgres, Redis, and Gemini `gemini-3.5-flash-lite`)
-- **Specific checks** (30s offline reconnect, Ask facts, unsupported & prompt-injection refusal, VAPID key): `node scripts/verify-specifics.mjs` (passed: 12 balls replayed `338..349`, 0 missed, 0 duplicates)
-- **50-client dual-instance load test**: `node scripts/load-test.mjs` (passed: 0 missed balls, p50 `13 ms`, p95 `48 ms`, max `151 ms` across `:4001` & `:4002`)
+- **Unit tests**: `npm test` (20/20 passed across 4 files, including 0-subscriber commentary guard & 1.2s moderation timeout fallback)
+- **GitHub Actions CI/CD**: Run `52099547804` — all jobs passed (`Build & Unit Tests`, `Contract, Load & Playwright E2E`, `Deploy`)
+- **Local contract tests**: `node scripts/contract-test.mjs` (all passed with live Postgres, Redis, and Gemini `gemini-3.5-flash-lite`)
+- **Local 50-client dual-instance load test**: `node scripts/load-test.mjs` (0 missed balls, p50 `13 ms`, p95 `48 ms`, max `151 ms` across `:4001` & `:4002`)
+- **Live Render 30s offline reconnect & checks**: `scripts/verify-specifics.mjs` against `krikbuzz-server-1.onrender.com` — received 13 balls (`31..43`), **0 missed, 0 duplicates**; Ask matched live scorecard (`32/2` in `4.1` overs); unsupported & prompt-injection refused; VAPID key active
+- **Live Render 50-client `wss://` dual-instance test**: **25 clients on `server-1`, 25 clients on `server-2`**, 350 deliveries across seqs `157..162`, **0 missed balls** *(note: `p95 - p50 = 149 ms`, `max - p95 = 3 ms`; raw clock-skewed diff ~6.9s due to local host clock vs UTC)*
+- **Simulator failover (measured in Postgres)**: killed active simulator (`seq=837`); standby took over at `seq=838` with **`2,526 ms`** inter-ball gap (under `3 s`)
 - **Playwright E2E**: `npx playwright test` (2/2 passed in `6.3s` against `http://localhost:3005`)
 - **Live LLM verification (`gemini-3.5-flash-lite`)**: commentary (`1567 ms`), moderation (`1443 ms`), ask phrasing (`1132 ms`), innings summary (`1189 ms`) — all `fallbackUsed: false`
-- **Simulator failover**: killed active simulator (`seq=337`); standby acquired `sim:lock:demo` after 10s TTL and resumed at `seq=338` (innings 3)
 
 ## Key Design Decisions
 
