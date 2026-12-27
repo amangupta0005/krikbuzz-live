@@ -1,5 +1,10 @@
 import crypto from "node:crypto";
-import "dotenv/config";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+dotenv.config();
+const __simDir = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.resolve(__simDir, "../../../.env") });
 import { Redis } from "ioredis";
 import pg from "pg";
 import pino from "pino";

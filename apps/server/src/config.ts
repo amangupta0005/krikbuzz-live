@@ -1,4 +1,11 @@
-import "dotenv/config";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+
+// Load local .env first, then repo-root .env so npm workspace scripts always find it
+dotenv.config();
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
 
 export const config = {
   port: Number.parseInt(process.env.PORT ?? "4001", 10),
