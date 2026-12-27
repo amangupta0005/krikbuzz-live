@@ -8,10 +8,12 @@ test.describe("Krikbuzz Live E2E", () => {
     await expect(page.getByRole("region", { name: "Live Scoreboard" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Ball-by-ball commentary" })).toBeVisible();
 
-    // Ask the Match: valid factual question
+    // Ask the Match: valid factual question (accepts deterministic or LLM-verified phrasing)
     await page.getByLabel("Ask the match a question").fill("What is the current score?");
     await page.getByRole("button", { name: "Ask", exact: true }).click();
-    await expect(page.getByText(/Innings \d+:|No balls have been bowled/i)).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Ask the Match" }).locator(".banner.ok"),
+    ).toContainText(/\d+|No balls/i, { timeout: 10_000 });
 
     // Ask the Match: prompt injection refusal
     await page

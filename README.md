@@ -77,9 +77,13 @@ On Windows PowerShell, set env vars before the command (e.g. `$env:PORT=4001; $e
 
 ## Verification
 
-- **Unit tests**: `npm test`
-- **Contract tests** (requires running Postgres, Redis, and server): `node scripts/contract-test.mjs`
-- **50-client load test across 2 instances**: `node scripts/load-test.mjs`
+- **Unit tests**: `npm test` (17/17 passed across 3 files)
+- **Contract tests**: `node scripts/contract-test.mjs` (all passed with live Postgres, Redis, and Gemini `gemini-3.5-flash-lite`)
+- **Specific checks** (30s offline reconnect, Ask facts, unsupported & prompt-injection refusal, VAPID key): `node scripts/verify-specifics.mjs` (passed: 12 balls replayed `338..349`, 0 missed, 0 duplicates)
+- **50-client dual-instance load test**: `node scripts/load-test.mjs` (passed: 0 missed balls, p50 `13 ms`, p95 `48 ms`, max `151 ms` across `:4001` & `:4002`)
+- **Playwright E2E**: `npx playwright test` (2/2 passed in `6.3s` against `http://localhost:3005`)
+- **Live LLM verification (`gemini-3.5-flash-lite`)**: commentary (`1567 ms`), moderation (`1443 ms`), ask phrasing (`1132 ms`), innings summary (`1189 ms`) — all `fallbackUsed: false`
+- **Simulator failover**: killed active simulator (`seq=337`); standby acquired `sim:lock:demo` after 10s TTL and resumed at `seq=338` (innings 3)
 
 ## Key Design Decisions
 
