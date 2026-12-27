@@ -56,10 +56,81 @@ else
 end
 `;
 
-const BATTERS = ["R. Sharma", "V. Kohli", "S. Gill", "S. Yadav", "K. Rahul", "H. Pandya", "R. Jadeja"];
+const BATTERS = [
+  "R. Sharma",
+  "S. Gill",
+  "V. Kohli",
+  "S. Yadav",
+  "K. Rahul",
+  "H. Pandya",
+  "R. Jadeja",
+  "R. Ashwin",
+  "J. Bumrah",
+  "M. Shami",
+  "M. Siraj",
+];
 const BOWLERS = ["M. Starc", "P. Cummins", "J. Hazlewood", "A. Zampa", "M. Marsh"];
 
-function generateDelivery() {
+interface CreaseBallRow {
+  over_number: number;
+  runs_bat: number;
+  is_legal: boolean;
+  is_wicket: boolean;
+}
+
+/**
+ * Deterministically derives the current striker and bowler from DB balls in this innings.
+ * - Same bowler bowls the entire over (alternates every over).
+ * - Opening pair stays on crease; odd bat runs rotate strike; wickets bring next batter.
+ * - End of over (6 legal balls) rotates strike.
+ * Surviving simulator failover preserves the exact crease state with zero in-memory drift.
+ */
+function deriveCreaseState(
+  inningsBalls: CreaseBallRow[],
+  innings: number,
+  currentOver: number,
+): { batter: string; bowler: string } {
+  let strikerIdx = 0;
+  let nonStrikerIdx = 1;
+  let nextBatterIdx = 2;
+  let legalInOver = 0;
+  let lastOver = -1;
+
+  for (const b of inningsBalls) {
+    if (b.over_number !== lastOver) {
+      lastOver = b.over_number;
+      legalInOver = 0;
+    }
+
+    if (b.is_wicket) {
+      strikerIdx = nextBatterIdx % BATTERS.length;
+      nextBatterIdx += 1;
+      if (strikerIdx === nonStrikerIdx) {
+        strikerIdx = nextBatterIdx % BATTERS.length;
+        nextBatterIdx += 1;
+      }
+    } else if (b.runs_bat % 2 === 1) {
+      const tmp = strikerIdx;
+      strikerIdx = nonStrikerIdx;
+      nonStrikerIdx = tmp;
+    }
+
+    if (b.is_legal) {
+      legalInOver += 1;
+      if (legalInOver === 6) {
+        const tmp = strikerIdx;
+        strikerIdx = nonStrikerIdx;
+        nonStrikerIdx = tmp;
+      }
+    }
+  }
+
+  const batter = BATTERS[strikerIdx] ?? "R. Sharma";
+  const bowler = BOWLERS[(innings * 3 + currentOver) % BOWLERS.length] ?? "M. Starc";
+  return { batter, bowler };
+}
+
+function generateDelivery(batter: string, bowler: string) {
   const r = Math.random();
   let runsBat = 0;
   let extrasType: ExtrasType | null = null;
@@ -95,8 +166,8 @@ function generateDelivery() {
     extrasRuns,
     isWicket,
     wicketKind,
-    batter: BATTERS[Math.floor(Math.random() * BATTERS.length)] ?? "R. Sharma",
-    bowler: BOWLERS[Math.floor(Math.random() * BOWLERS.length)] ?? "M. Starc",
+    batter,
+    bowler,
   };
 }
 
@@ -155,7 +226,14 @@ async function persistAndPublishNextBall(): Promise<void> {
       [MATCH_ID, innings, overNumber],
     );
     const legalBefore = Number.parseInt(beforeRes.rows[0]?.legal_balls ?? "0", 10);
-    const d = generateDelivery();
+    const innBallsRes = await client.query<CreaseBallRow>(
+      `SELECT over_number, runs_bat, is_legal, is_wicket
+       FROM balls WHERE match_id = $1 AND innings = $2
+       ORDER BY seq ASC`,
+      [MATCH_ID, innings],
+    );
+    const { batter, bowler } = deriveCreaseState(innBallsRes.rows, innings, overNumber);
+    const d = generateDelivery(batter, bowler);
     const isLegal = isLegalDelivery(d.extrasType);
     const ballInOver = legalBefore + 1;
 
