@@ -632,6 +632,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
               placeholder="Password (min 8 chars)"
               aria-label="Password"
               required
+              minLength={authMode === "signup" ? 8 : 1}
               value={authPassword}
               onChange={(e) => setAuthPassword(e.target.value)}
             />

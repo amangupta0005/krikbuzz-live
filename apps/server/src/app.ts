@@ -105,7 +105,12 @@ export function createApp(llm: LLMProvider) {
   app.post("/api/auth/signup", async (req: Request, res: Response) => {
     const parsed = SignupRequestSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: "Invalid signup payload", details: parsed.error.flatten() });
+      const firstIssue = parsed.error.issues[0];
+      const field = firstIssue?.path.join(".");
+      const friendly = firstIssue
+        ? `${field ? `${field}: ` : ""}${firstIssue.message}`
+        : "Invalid signup payload";
+      res.status(400).json({ error: friendly, details: parsed.error.flatten() });
       return;
     }
 
