@@ -129,7 +129,10 @@ export function MatchCentre({ matchId }: { matchId: string }) {
       }
     }
 
-    if ("Notification" in window && Notification.permission === "granted") {
+    const savedAlertsPref = localStorage.getItem("krikbuzz_alerts_enabled");
+    if (savedAlertsPref === "false") {
+      setAlertsStatus("idle");
+    } else if ("Notification" in window && Notification.permission === "granted") {
       setAlertsStatus("enabled");
     } else if ("Notification" in window && Notification.permission === "denied") {
       setAlertsStatus("blocked");
@@ -238,10 +241,11 @@ export function MatchCentre({ matchId }: { matchId: string }) {
             : `Over ${msg.over}.${msg.ballInOver}: ${msg.runsBat + msg.extrasRuns} runs.`;
           setAnnouncement(desc);
 
-          // Optional browser wicket notification when permitted
+          // Optional browser wicket notification when permitted and toggled ON
           if (
             msg.isWicket &&
             typeof window !== "undefined" &&
+            localStorage.getItem("krikbuzz_alerts_enabled") !== "false" &&
             "Notification" in window &&
             Notification.permission === "granted"
           ) {
@@ -481,10 +485,34 @@ export function MatchCentre({ matchId }: { matchId: string }) {
     }
   }
 
-  async function enableWicketAlerts() {
+  async function toggleWicketAlerts() {
     if (typeof window === "undefined" || !("Notification" in window)) {
       setAlertsStatus("unsupported");
       setAlertsMsg("This browser does not support notifications.");
+      return;
+    }
+
+    // Turn OFF when currently enabled
+    if (alertsStatus === "enabled") {
+      localStorage.setItem("krikbuzz_alerts_enabled", "false");
+      if ("serviceWorker" in navigator) {
+        try {
+          const reg = await navigator.serviceWorker.ready;
+          const sub = await reg.pushManager.getSubscription();
+          if (sub) {
+            await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/push/subscribe`, {
+              method: "DELETE",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ endpoint: sub.endpoint }),
+            }).catch(() => undefined);
+            await sub.unsubscribe();
+          }
+        } catch {
+          // Foreground notifications are still disabled via localStorage
+        }
+      }
+      setAlertsStatus("idle");
+      setAlertsMsg("Wicket alerts turned OFF.");
       return;
     }
 
@@ -499,6 +527,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
       return;
     }
 
+    localStorage.setItem("krikbuzz_alerts_enabled", "true");
     setAlertsStatus("enabled");
     let pushSaved = false;
 
@@ -599,7 +628,8 @@ export function MatchCentre({ matchId }: { matchId: string }) {
           <button
             type="button"
             className={alertsStatus === "enabled" ? "primary" : undefined}
-            onClick={() => void enableWicketAlerts()}
+            onClick={() => void toggleWicketAlerts()}
+            aria-pressed={alertsStatus === "enabled"}
           >
             {alertsStatus === "enabled"
               ? "Wicket Alerts ON"

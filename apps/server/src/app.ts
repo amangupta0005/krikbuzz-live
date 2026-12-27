@@ -621,6 +621,24 @@ export function createApp(llm: LLMProvider) {
     res.status(201).json({ subscribed: true });
   });
 
+  // Extra: Remove Web Push subscription when user turns wicket alerts off
+  app.delete("/api/matches/:id/push/subscribe", async (req: Request, res: Response) => {
+    const matchId = String(req.params.id ?? "").trim();
+    const body = req.body as { endpoint?: unknown };
+    const endpoint = typeof body?.endpoint === "string" ? body.endpoint.trim() : "";
+    if (!endpoint) {
+      res.status(400).json({ error: "endpoint is required" });
+      return;
+    }
+
+    await pool.query(
+      `DELETE FROM push_subscriptions WHERE match_id = $1 AND endpoint = $2`,
+      [matchId, endpoint],
+    );
+
+    res.json({ unsubscribed: true });
+  });
+
   // Contract: POST /api/matches/:id/simulate (admin only)
   app.post(
     "/api/matches/:id/simulate",
