@@ -95,12 +95,15 @@ Clock calibration uses `25` samples/server against `GET /api/time` (`SELECT cloc
 | **Render PG #2b** | Render PG, 25/25 split | PASS | `123` (`1312..1434`, `6,150`) | `0 / 0` | `24` (all `seq=1312`) | `80 / 176 / 275 / 3434 ms` | All 24 were `startSeq+1` DB replay during TLS handshake; **live balls: `0` > `1s`** |
 | **Render PG #3** | Render PG, 25/25 split | PASS | `123` (`1446..1568`, `6,150`) | `0 / 0` | `8` (all `seq=1446`) | `78 / 149 / 179 / 3332 ms` | All 8 were `startSeq+1` DB replay during TLS handshake; **live balls: `0` > `1s`** |
 | **Aiven PG #1** | Aiven PG, 25/25 split | **Partial (rollover bug)** | `121` (`237..357`, `3,025`) | **`3,025`** / `0` | `8` (all `seq=237`) | `398 / 487 / 739 / 1326 ms` | `server-1` held stale in-memory `lastSeenSeq` from old Render DB during cutover (`25/25` on `server-2` received 100%); **largest ball gap: `2,515 ms`** |
-| **Aiven PG #2** | Aiven PG, `50/50` on `server-1` | **Partial (rollover drain)** | `122` (`375..496`, `4,758`) | **`1,342`** / `0` | `33` (all `seq=375`) | `375 / 462 / 569 / 1823 ms` | Exact `39/50` clients received 100% (`0` partial drops); `11/50` hit draining old container. `DB→Pub` p50 `309ms`; **live balls: `0` > `1s`; largest ball gap: `2,513 ms`** |
+| **Aiven PG #2** | Aiven PG, `50/50` on `server-1` | **Partial (rollover drain)** | `122` (`375..496`, `4,758`) | **`1,342`** / `0` | `33` (all `seq=375`) | `375 / 462 / 569 / 1823 ms` | Exact `39/50` clients received 100%; `11/50` failed hydration (`FATAL 53300` before `PG_POOL_MAX=8` fix). Largest ball gap: `2,513 ms` |
+| **Aiven PG #3 (settled, pre-fix)** | Aiven PG, `50/50` on `server-1` | **FAIL (root cause found)** | `121` (`575..695`, `4,598`) | **`1,452`** / `0` | `4` (all `seq=575`) | `373 / 455 / 461 / 1043 ms` | `12/50` failed WS hydration with Postgres `FATAL 53300: too many clients already / remaining connection slots reserved` (`pool max: 20` × 2 servers > Aiven free ~20 conn limit). Largest ball gap: `2,986 ms` |
+| **Aiven PG #4 (post-fix `ee85092`)** | Aiven PG, `50/50` on `server-1` | **PASS** | `121` (`885..1005`, **`6,050`**) | **`0 / 0`** | **`0`** | **`377 / 458 / 465 / 943 ms`** | Fixed by capping `PG_POOL_MAX=8` + `15s` pool wait. **50/50 clients received 100%**. `DB→Pub` p50 `301ms`, `Redis` p50 `1ms`, `WsSend` p50 `0ms`, `Net` p50 `75ms`. **Largest ball gap: `2,516 ms`** |
 
 ## Known Limitations
 
-- **Aiven cross-region write latency:** `DB → RedisPublish` is `~309–324 ms` p50 (vs `~7–8 ms` on Render's co-located Postgres), keeping live delivery comfortably under `1 s` (`p50 ~375–398 ms`, `p95 ~462–487 ms`).
-- **Blue/green DB cutover:** Changing `DATABASE_URL` to a fresh DB with lower `seq` while old containers share the same Redis pub/sub channel can poison in-memory `lastSeenSeqByMatch` until old containers finish draining and new ones restart.
+- **Aiven cross-region write latency:** `DB → RedisPublish` is `~301–324 ms` p50 (vs `~7–8 ms` on Render's co-located Postgres), keeping live delivery comfortably under `1 s` (`p50 377 ms`, `p95 458 ms`, `max 943 ms`).
+- **Aiven free connection limit:** ~20 total connections; mitigated by capping `PG_POOL_MAX=8` per server instance (default in `apps/server/src/db/pool.ts`).
+- **Gemini free-tier RPM on commentary:** At 1 ball / `2.5 s` (`24` balls/min), Gemini free tier can return `HTTP 429`; commentary safely falls back to deterministic templates without delaying any ball.
 - **Render free tier:** Web services sleep after 15 minutes idle (mitigated by keeping only `server-1` active with an external 5-minute uptime ping on `/api/health`).
 - **Storage growth:** Measured `~278.8 KB / 1,000 balls` (`~329 MB` projected by 31 Jan 2027, well under Aiven's `1 GB` limit).
 
