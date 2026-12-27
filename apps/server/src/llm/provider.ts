@@ -13,6 +13,7 @@ export interface LLMCompleteOptions {
 export interface LLMProvider {
   readonly name: string;
   complete(opts: LLMCompleteOptions): Promise<string | null>;
+  isRateLimited?(): boolean;
 }
 
 class FallbackLLMProvider implements LLMProvider {
@@ -24,6 +25,7 @@ class FallbackLLMProvider implements LLMProvider {
 
 class OpenAICompatibleProvider implements LLMProvider {
   readonly name = "openai";
+  private rateLimitedUntil = 0;
 
   constructor(
     private readonly apiKey: string,
@@ -31,6 +33,10 @@ class OpenAICompatibleProvider implements LLMProvider {
     private readonly baseUrl: string,
     private readonly defaultTimeoutMs: number,
   ) {}
+
+  isRateLimited(): boolean {
+    return Date.now() < this.rateLimitedUntil;
+  }
 
   async complete(opts: LLMCompleteOptions): Promise<string | null> {
     const timeoutMs = opts.timeoutMs ?? this.defaultTimeoutMs;
@@ -57,6 +63,12 @@ class OpenAICompatibleProvider implements LLMProvider {
           }),
           signal: controller.signal,
         });
+
+        if (res.status === 429) {
+          this.rateLimitedUntil = Date.now() + 60_000;
+          logger.warn({ model: this.model, cooldownSec: 60 }, "LLM HTTP 429; activating 60s backoff");
+          return null;
+        }
 
         if (!res.ok) {
           throw new Error(`LLM HTTP ${res.status}`);

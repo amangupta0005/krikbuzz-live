@@ -17,7 +17,11 @@ vi.mock("../db/balls.js", () => ({
   updateBallCommentary: (...args: unknown[]) => mockUpdateCommentary(...args),
 }));
 
-import { scheduleBallCommentary } from "./commentary.js";
+import {
+  resetCommentaryBudgetForTests,
+  scheduleBallCommentary,
+  shouldCallLLMForCommentary,
+} from "./commentary.js";
 
 const sampleBall: BallEvent = {
   type: "ball",
@@ -64,6 +68,7 @@ describe("scheduleBallCommentary", () => {
   });
 
   it("calls LLM when subscribers > 0", async () => {
+    resetCommentaryBudgetForTests();
     mockRedisSet.mockClear();
     mockRedisPublish.mockClear();
     mockUpdateCommentary.mockClear();
@@ -81,5 +86,39 @@ describe("scheduleBallCommentary", () => {
     };
     expect(payload.source).toBe("llm");
     expect(payload.text).toBe("Cracking drive through extra cover!");
+  });
+
+  it("caps commentary calls per minute and reserves headroom for wickets/boundaries", () => {
+    resetCommentaryBudgetForTests();
+    const t0 = 1_000_000;
+    // First 4 normal balls allowed (half of 8/min cap)
+    for (let i = 0; i < 4; i++) {
+      expect(shouldCallLLMForCommentary({ isWicket: false, runsBat: 1 }, t0 + i * 10)).toBe(true);
+    }
+    // 5th normal ball blocked to preserve quota
+    expect(shouldCallLLMForCommentary({ isWicket: false, runsBat: 0 }, t0 + 50)).toBe(false);
+    // Wickets & boundaries still allowed up to total cap (8/min)
+    for (let i = 0; i < 4; i++) {
+      expect(shouldCallLLMForCommentary({ isWicket: i === 0, runsBat: i === 0 ? 0 : 4 }, t0 + 100 + i * 10)).toBe(true);
+    }
+    // 9th call in same minute blocked even for wicket
+    expect(shouldCallLLMForCommentary({ isWicket: true, runsBat: 0 }, t0 + 200)).toBe(false);
+  });
+
+  it("skips LLM commentary when provider is in 429 cooldown", async () => {
+    resetCommentaryBudgetForTests();
+    mockRedisSet.mockClear();
+    mockRedisPublish.mockClear();
+    mockUpdateCommentary.mockClear();
+
+    const llmComplete = vi.fn().mockResolvedValue("Should not call during 429 backoff");
+    const llm = { name: "openai", complete: llmComplete, isRateLimited: () => true };
+
+    scheduleBallCommentary(sampleBall, 5, llm);
+    await new Promise((r) => setTimeout(r, 25));
+
+    expect(llmComplete).not.toHaveBeenCalled();
+    const payload = JSON.parse(mockRedisPublish.mock.calls[0]?.[1] as string) as { source: string };
+    expect(payload.source).toBe("template");
   });
 });
