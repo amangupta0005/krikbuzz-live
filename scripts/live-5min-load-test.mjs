@@ -92,7 +92,8 @@ async function main() {
   const perInstanceCount = Object.fromEntries(WS_INSTANCES.map((u) => [u, 0]));
   const receivedByClient = Array.from({ length: CLIENT_COUNT }, () => new Set());
   const duplicatesByClient = Array.from({ length: CLIENT_COUNT }, () => 0);
-  const deliveries = []; // { seq, rawMs, correctedMs }
+  const deliveries = []; // { seq, rawMs, correctedMs, emittedUtc, ... }
+  const emittedBySeq = new Map();
   const allSeqs = new Set();
   const clients = [];
 
@@ -120,6 +121,7 @@ async function main() {
             allSeqs.add(msg.seq);
             const emittedUtc = Date.parse(msg.emittedAt);
             if (Number.isFinite(emittedUtc)) {
+              if (!emittedBySeq.has(msg.seq)) emittedBySeq.set(msg.seq, emittedUtc);
               const rawMs = receivedLocal - emittedUtc;
               const correctedMs = Math.max(0, rawMs - clientOffsetMs);
               const t = msg.timings ?? {};
@@ -204,6 +206,23 @@ async function main() {
   console.log(`Corrected p95:      ${percentile(correctedLatencies, 95)} ms`);
   console.log(`Corrected p99:      ${percentile(correctedLatencies, 99)} ms`);
   console.log(`Corrected max:      ${Math.round(correctedLatencies[correctedLatencies.length - 1] ?? 0)} ms`);
+
+  let largestGapMs = 0;
+  let largestGapPair = "";
+  for (let i = 1; i < checkedSeqs.length; i++) {
+    const prevSeq = checkedSeqs[i - 1];
+    const currSeq = checkedSeqs[i];
+    const tPrev = emittedBySeq.get(prevSeq);
+    const tCurr = emittedBySeq.get(currSeq);
+    if (typeof tPrev === "number" && typeof tCurr === "number") {
+      const gap = tCurr - tPrev;
+      if (gap > largestGapMs) {
+        largestGapMs = gap;
+        largestGapPair = `${prevSeq}->${currSeq}`;
+      }
+    }
+  }
+  console.log(`Largest ball gap:   ${largestGapMs} ms (${largestGapPair})`);
   console.log("\n--- Stage Breakdown ---");
   console.log(`DB->RedisPublish:   ${stageStats("dbToPubMs")}`);
   console.log(`RedisPub->Receive:  ${stageStats("pubSubMs")}`);
