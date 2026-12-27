@@ -712,6 +712,14 @@ export function MatchCentre({ matchId }: { matchId: string }) {
             <span>4s: {state.fours}</span>
             <span>6s: {state.sixes}</span>
             <span>Extras: {state.extras}</span>
+            {state.currentInnings > 1 && state.inningsMap[state.currentInnings - 1] && (
+              <span style={{ color: "#fcd34d" }}>
+                Prev Inn {state.currentInnings - 1}:{" "}
+                {state.inningsMap[state.currentInnings - 1]!.runs}/
+                {state.inningsMap[state.currentInnings - 1]!.wickets} (
+                {state.inningsMap[state.currentInnings - 1]!.overs})
+              </span>
+            )}
           </div>
           <div className="ball-strip" aria-label="Recent deliveries">
             {recentBalls.map((b) => {
@@ -741,28 +749,59 @@ export function MatchCentre({ matchId }: { matchId: string }) {
               </p>
             ) : (
               <div className="feed">
-                {latestFeed.map((b) => {
+                {latestFeed.map((b, idx) => {
                   const chip = ballChipInfo(b);
+                  const nextOlder = latestFeed[idx + 1];
+                  const isInningsBoundary = nextOlder && nextOlder.innings !== b.innings;
+                  const endedInn = nextOlder ? state.inningsMap[nextOlder.innings] : undefined;
                   return (
-                    <article key={b.seq} className="feed-item">
-                      <div className="feed-head">
-                        <span>
-                          <strong>
-                            {b.over}.{b.ballInOver}
-                          </strong>{" "}
-                          · {b.bowler} to {b.batter}
-                        </span>
-                        <span className={chip.cls}>{chip.label}</span>
-                      </div>
-                      <div className="commentary">
-                        {b.commentary ??
-                          (b.isWicket
-                            ? `WICKET! ${b.batter} out (${b.wicketKind ?? "dismissed"}).`
-                            : b.extrasType
-                              ? `${b.extrasType} (+${b.extrasRuns + b.runsBat})`
-                              : `${b.runsBat} run${b.runsBat === 1 ? "" : "s"}`)}
-                      </div>
-                    </article>
+                    <div key={b.seq} style={{ display: "contents" }}>
+                      <article className="feed-item">
+                        <div className="feed-head">
+                          <span>
+                            <strong>
+                              Inn {b.innings} · {b.over}.{b.ballInOver}
+                            </strong>{" "}
+                            · {b.bowler} to {b.batter}
+                          </span>
+                          <span className={chip.cls}>{chip.label}</span>
+                        </div>
+                        <div className="commentary">
+                          {b.commentary ??
+                            (b.isWicket
+                              ? `WICKET! ${b.batter} out (${b.wicketKind ?? "dismissed"}).`
+                              : b.extrasType
+                                ? `${b.extrasType} (+${b.extrasRuns + b.runsBat})`
+                                : `${b.runsBat} run${b.runsBat === 1 ? "" : "s"}`)}
+                        </div>
+                      </article>
+                      {isInningsBoundary && nextOlder && (
+                        <div
+                          role="separator"
+                          aria-label={`Innings ${b.innings} begins`}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            margin: "6px 0",
+                            fontSize: "0.75rem",
+                            fontWeight: 700,
+                            color: "#fcd34d",
+                            letterSpacing: "0.04em",
+                            textTransform: "uppercase",
+                          }}
+                        >
+                          <span style={{ flex: 1, height: 1, background: "rgba(245, 158, 11, 0.35)" }} />
+                          <span>
+                            Innings {b.innings} Start
+                            {endedInn
+                              ? ` · Inn ${endedInn.innings} finished ${endedInn.runs}/${endedInn.wickets} (${endedInn.overs})`
+                              : ""}
+                          </span>
+                          <span style={{ flex: 1, height: 1, background: "rgba(245, 158, 11, 0.35)" }} />
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>
