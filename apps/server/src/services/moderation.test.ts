@@ -49,7 +49,7 @@ describe("chat moderation", () => {
     expect(res.status).toBe("approved");
   });
 
-  it("uses tight timeout (1200ms) and single attempt for fast fallback", async () => {
+  it("uses 3000ms timeout and single attempt for reliable LLM moderation with fallback", async () => {
     let seenOpts: { timeoutMs?: number; maxAttempts?: number } | undefined;
     const spyLLM: LLMProvider = {
       name: "spy",
@@ -59,9 +59,10 @@ describe("chat moderation", () => {
       },
     };
     const res = await moderateChatMessage("Clean cheer for the team!", spyLLM);
-    expect(seenOpts?.timeoutMs).toBe(1200);
+    expect(seenOpts?.timeoutMs).toBe(3000);
     expect(seenOpts?.maxAttempts).toBe(1);
     expect(res.allowed).toBe(true);
     expect(res.status).toBe("fallback_approved");
+    expect(res.fallbackUsed).toBe(true);
   });
 });

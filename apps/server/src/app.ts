@@ -405,8 +405,24 @@ export function createApp(llm: LLMProvider) {
     }
 
     const mod = await moderateChatMessage(parsed.data.text, llm);
+    logger.info(
+      {
+        matchId,
+        provider: llm.name,
+        model: config.llmModel,
+        moderationStatus: mod.status,
+        fallbackUsed: mod.fallbackUsed,
+        latencyMs: mod.latencyMs,
+      },
+      "Chat moderation completed",
+    );
     if (!mod.allowed) {
-      res.status(422).json({ error: mod.reason ?? "Message blocked by moderation." });
+      res.status(422).json({
+        error: mod.reason ?? "Message blocked by moderation.",
+        fallbackUsed: mod.fallbackUsed,
+        moderationStatus: mod.status,
+        latencyMs: mod.latencyMs,
+      });
       return;
     }
 
@@ -428,7 +444,12 @@ export function createApp(llm: LLMProvider) {
     };
 
     await redis.publish(matchChannel(matchId), JSON.stringify(event));
-    res.status(201).json({ message: event, moderationStatus: mod.status });
+    res.status(201).json({
+      message: event,
+      moderationStatus: mod.status,
+      fallbackUsed: mod.fallbackUsed,
+      latencyMs: mod.latencyMs,
+    });
   });
 
   // Contract: POST /api/matches/:id/ask {question} -> {"answer":"..."}

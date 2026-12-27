@@ -608,7 +608,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
 
     setAlertsMsg(
       pushSaved
-        ? "Wicket alerts ON (foreground + closed-app Web Push subscribed). If no popup appeared, check Windows Notification settings / Focus Assist."
+        ? "Wicket alerts ON (foreground + closed-app Web Push subscribed). If no popup appeared, check your device Notification settings / Do Not Disturb."
         : "Wicket alerts ON (open-tab notifications active).",
     );
   }
