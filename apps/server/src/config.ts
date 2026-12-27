@@ -34,6 +34,9 @@ export const config = {
   vapidPublicKey: process.env.VAPID_PUBLIC_KEY ?? "",
   vapidPrivateKey: process.env.VAPID_PRIVATE_KEY ?? "",
   vapidSubject: process.env.VAPID_SUBJECT ?? "mailto:admin@krikbuzz.live",
+  runSimulator: process.env.RUN_SIMULATOR === "true",
+  simulatorMatchId: process.env.SIMULATOR_MATCH_ID ?? "demo",
+  simulatorIntervalMs: Number.parseInt(process.env.SIMULATOR_INTERVAL_MS ?? "2500", 10),
   logLevel: process.env.LOG_LEVEL ?? "info",
 } as const;
 

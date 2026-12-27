@@ -8,6 +8,7 @@ import { logger } from "./logger.js";
 import { redis, redisSub } from "./redis/client.js";
 import { scheduleBallCommentary } from "./services/commentary.js";
 import { scheduleWicketPush } from "./services/push.js";
+import { startEmbeddedSimulator } from "./services/simulator.js";
 import { MatchWsHub } from "./ws/hub.js";
 
 async function main() {
@@ -26,15 +27,25 @@ async function main() {
 
   await hub.ensureSubscribed("demo");
 
+  const embeddedSim = config.runSimulator
+    ? startEmbeddedSimulator(config.simulatorMatchId, config.simulatorIntervalMs)
+    : null;
+
   server.listen(config.port, () => {
     logger.info(
-      { port: config.port, instanceId: config.instanceId, llmProvider: llm.name },
+      {
+        port: config.port,
+        instanceId: config.instanceId,
+        llmProvider: llm.name,
+        runSimulator: config.runSimulator,
+      },
       "Krikbuzz Live server started",
     );
   });
 
   const shutdown = async () => {
     logger.info("Shutting down server...");
+    if (embeddedSim) await embeddedSim.stop();
     hub.close();
     server.close();
     await redisSub.quit();

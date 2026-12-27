@@ -11,8 +11,31 @@ import {
   type WsServerEvent,
 } from "@krikbuzz/shared";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4001";
-const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:4001";
+const API_URLS = (
+  process.env.NEXT_PUBLIC_API_URLS ??
+  process.env.NEXT_PUBLIC_API_URL ??
+  "http://localhost:4001"
+)
+  .split(",")
+  .map((s) => s.trim().replace(/\/$/, ""))
+  .filter(Boolean);
+
+const WS_URLS = (
+  process.env.NEXT_PUBLIC_WS_URLS ??
+  process.env.NEXT_PUBLIC_WS_URL ??
+  "ws://localhost:4001"
+)
+  .split(",")
+  .map((s) => s.trim().replace(/\/$/, ""))
+  .filter(Boolean);
+
+function pickInitialServerIndex(): number {
+  const count = Math.max(API_URLS.length, WS_URLS.length, 1);
+  return Math.floor(Math.random() * count);
+}
+
+const DEFAULT_API_URL = API_URLS[0] ?? "http://localhost:4001";
+const DEFAULT_WS_URL = WS_URLS[0] ?? "ws://localhost:4001";
 
 type ConnState = "connecting" | "live" | "reconnecting" | "error";
 
@@ -94,6 +117,16 @@ export function MatchCentre({ matchId }: { matchId: string }) {
   const retryCountRef = useRef(0);
   const wsRef = useRef<WebSocket | null>(null);
   const refetchInFlightRef = useRef(false);
+  const serverIndexRef = useRef<number>(pickInitialServerIndex());
+
+  const getApiUrl = useCallback(
+    () => API_URLS[serverIndexRef.current % API_URLS.length] ?? DEFAULT_API_URL,
+    [],
+  );
+  const getWsUrl = useCallback(
+    () => WS_URLS[serverIndexRef.current % WS_URLS.length] ?? DEFAULT_WS_URL,
+    [],
+  );
 
   const state = useMemo(() => deriveMatchState(balls), [balls]);
   const recentBalls = useMemo(() => [...balls].slice(-12), [balls]);
@@ -165,7 +198,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
       if (refetchInFlightRef.current) return;
       refetchInFlightRef.current = true;
       try {
-        const res = await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/balls?since=${sinceSeq}`);
+        const res = await fetch(`${getApiUrl()}/api/matches/${encodeURIComponent(matchId)}/balls?since=${sinceSeq}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as { balls: BallEvent[] };
         if (data.balls.length > 0) {
@@ -187,14 +220,14 @@ export function MatchCentre({ matchId }: { matchId: string }) {
   // Initial HTTP hydration (balls, leaderboard, chat)
   useEffect(() => {
     void fetchGap(0);
-    fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/leaderboard`)
+    fetch(`${getApiUrl()}/api/matches/${encodeURIComponent(matchId)}/leaderboard`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { entries?: LeaderboardEntry[] } | null) => {
         if (d?.entries) setLeaderboard(d.entries);
       })
       .catch(() => undefined);
 
-    fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/chat`)
+    fetch(`${getApiUrl()}/api/matches/${encodeURIComponent(matchId)}/chat`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { messages?: ChatMsg[] } | null) => {
         if (d?.messages) setChat(d.messages);
@@ -210,7 +243,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
     const connect = () => {
       if (closedByUnmount) return;
       setConnState(retryCountRef.current === 0 ? "connecting" : "reconnecting");
-      const url = `${WS_URL}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`;
+      const url = `${getWsUrl()}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`;
       const ws = new WebSocket(url);
       wsRef.current = ws;
 
@@ -285,6 +318,10 @@ export function MatchCentre({ matchId }: { matchId: string }) {
         setConnState("reconnecting");
         const attempt = retryCountRef.current;
         retryCountRef.current += 1;
+        // Fail over to the next server instance when multiple URLs are configured
+        if (WS_URLS.length > 1) {
+          serverIndexRef.current = (serverIndexRef.current + 1) % WS_URLS.length;
+        }
         const base = Math.min(1000 * 2 ** attempt, 15_000);
         const jitter = Math.floor(Math.random() * base * 0.5);
         reconnectTimer = setTimeout(connect, base + jitter);
@@ -310,7 +347,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
         : { email: authEmail, password: authPassword };
 
     try {
-      const res = await fetch(`${API_URL}${endpoint}`, {
+      const res = await fetch(`${getApiUrl()}${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -347,7 +384,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
     }
 
     try {
-      const res = await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/predictions`, {
+      const res = await fetch(`${getApiUrl()}/api/matches/${encodeURIComponent(matchId)}/predictions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -384,7 +421,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
     if (!text) return;
 
     try {
-      const res = await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/chat`, {
+      const res = await fetch(`${getApiUrl()}/api/matches/${encodeURIComponent(matchId)}/chat`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -409,7 +446,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
     setAskBusy(true);
     setAskError(null);
     try {
-      const res = await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/ask`, {
+      const res = await fetch(`${getApiUrl()}/api/matches/${encodeURIComponent(matchId)}/ask`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: q }),
@@ -464,7 +501,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
     setSimBusy(true);
     setSimMsg(null);
     try {
-      const res = await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/simulate`, {
+      const res = await fetch(`${getApiUrl()}/api/matches/${encodeURIComponent(matchId)}/simulate`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -500,7 +537,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
           const reg = await navigator.serviceWorker.ready;
           const sub = await reg.pushManager.getSubscription();
           if (sub) {
-            await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/push/subscribe`, {
+            await fetch(`${getApiUrl()}/api/matches/${encodeURIComponent(matchId)}/push/subscribe`, {
               method: "DELETE",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ endpoint: sub.endpoint }),
@@ -534,7 +571,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
     // Register real Web Push subscription (VAPID) for closed-app notifications
     if ("serviceWorker" in navigator) {
       try {
-        const keyRes = await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/push/public-key`);
+        const keyRes = await fetch(`${getApiUrl()}/api/matches/${encodeURIComponent(matchId)}/push/public-key`);
         const { publicKey } = (await keyRes.json()) as { publicKey?: string | null };
         if (publicKey) {
           const reg = await navigator.serviceWorker.ready;
@@ -548,7 +585,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
             userVisibleOnly: true,
             applicationServerKey,
           });
-          const subRes = await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/push/subscribe`, {
+          const subRes = await fetch(`${getApiUrl()}/api/matches/${encodeURIComponent(matchId)}/push/subscribe`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(sub.toJSON()),
@@ -580,7 +617,7 @@ export function MatchCentre({ matchId }: { matchId: string }) {
     setSummaryBusy(true);
     setSummaryError(null);
     try {
-      const res = await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/summary`);
+      const res = await fetch(`${getApiUrl()}/api/matches/${encodeURIComponent(matchId)}/summary`);
       const data = (await res.json()) as {
         summary?: { highlights?: string[] };
         error?: string;
