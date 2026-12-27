@@ -90,12 +90,18 @@ On Windows PowerShell, set env vars before the command (e.g. `$env:PORT=4001; $e
 - **Local contract tests**: `node scripts/contract-test.mjs` (all passed with live Postgres, Redis, and Gemini `gemini-3.5-flash-lite`)
 - **Local 50-client dual-instance load test**: `node scripts/load-test.mjs` (0 missed balls, p50 `13 ms`, p95 `48 ms`, max `151 ms` across `:4001` & `:4002`)
 - **Live Render 30s offline reconnect & checks**: `scripts/verify-specifics.mjs` against `krikbuzz-server-1.onrender.com` — received 13 balls (`31..43`), **0 missed, 0 duplicates**; Ask matched live scorecard (`32/2` in `4.1` overs); unsupported & prompt-injection refused; VAPID key active
-- **Live Render 5-minute 50-client `wss://` load test** (`scripts/live-5min-load-test.mjs`):
-  - **Duration:** `305 s` across `krikbuzz-server-1` (`25` clients) & `krikbuzz-server-2` (`25` clients)
-  - **Seqs checked:** `121` (`453..573`), **Total deliveries:** `6,100`
+- **Live Render 5-minute 50-client `wss://` load test (Postgres clock calibrated)** (`scripts/live-5min-load-test.mjs`):
+  - **Timestamp source:** PostgreSQL `now()` via `INSERT ... RETURNING published_at` (`emittedAt`)
+  - **Clock calibration (`GET /api/time` → `SELECT clock_timestamp()`, 25 samples/server, 5 lowest RTT):**
+    - `krikbuzz-server-1`: `dbOffset = 6,869 ms` (`±58 ms`, half min RTT `115 ms`), `node-vs-db = 0 ms`
+    - `krikbuzz-server-2`: `dbOffset = 6,870 ms` (`±60 ms`, half min RTT `119 ms`), `node-vs-db = 0 ms`
+    - Inter-server spread: **`1 ms`**
+  - **Duration:** `305 s` across `server-1` (`25` clients) & `server-2` (`25` clients)
+  - **All seqs seen:** `123` (`798..920`) → `6,150` raw deliveries
+  - **Seqs checked:** `122` (`798..919`) → **`6,100` deliveries** (`122 × 50`, 1 boundary seq excluded)
   - **Missed balls:** **`0`** | **Duplicate balls:** **`0`**
-  - **Clock offset (`local - serverUtc`):** `6,784 ms` (estimated via 10 RTT-midpoint HTTP `Date` samples)
-  - **Clock-corrected latency:** **p50 `171 ms`** | **p95 `180 ms`** | **p99 `186 ms`** | **max `457 ms`** *(raw: `6955 / 6964 / 7241 ms`)*
+  - **Deliveries `> 1000 ms`:** **`16`** (`0.26%` of `6,100`)
+  - **Clock-corrected latency (`±58–60 ms` uncertainty):** **p50 `84 ms`** | **p95 `94 ms`** | **p99 `115 ms`** | **max `1,674 ms`** *(raw: `6,954 / 6,963 / 8,544 ms`)*
 - **Live Render AI moderation (`timeoutMs: 3000`, `maxAttempts: 1`, `gemini-3.5-flash-lite`)**:
   - Clean message: **`201`**, `fallbackUsed: false`, `approved`, LLM `858 ms` (wall `1085 ms`)
   - 3 non-blocklisted abusive messages: all **`422`**, **`fallbackUsed: false`**, `blocked`, LLM `672 ms` / `1050 ms` / `800 ms` (wall `813` / `1181` / `1179 ms`)
