@@ -72,11 +72,13 @@ A real-time cricket match centre built as a TypeScript monorepo (`packages/share
 ## Test Results (All Real Runs, Including Failures)
 
 ### Unit, Contract, E2E & Failover
-- **Commentary quota & live AI share (`f3f5f99`):**
-  - Capped commentary LLM calls at **`8/min`** (`4/min` max for normal balls, reserving headroom for **wickets & boundaries** and keeping quota free for moderation/Ask) with a **`60 s` cooldown on `HTTP 429`**.
+- **Commentary quota & daily cap (Redis, midnight PT reset):**
+  - Minute cap: `COMMENTARY_MAX_PER_MIN=8` (`4/min` max for normal balls, prioritizing **wickets & boundaries**).
+  - Daily cap: `COMMENTARY_MAX_PER_DAY=300` stored atomically in Redis (`commentary:daily:<YYYY-MM-DD>`, `America/Los_Angeles`, 48h TTL) — well below the typical ~1,500 RPD free-tier cap (check your live project limit at https://aistudio.google.com/rate-limit) so **moderation & Ask** keep quota.
+  - `429` backoff: `60 s` cooldown on `HTTP 429`, single attempt, zero retry storms.
+  - **When Gemini quota runs out:** AI features cleanly fall back to the **deterministic blocklist** (moderation), **templates** (commentary), and **fact-based deterministic answers** (Ask & Innings Summary) — live balls are never delayed.
   - **50-client connect time:** **`789 ms`** (`50/50` clients receiving balls, `0` closes).
-  - **Measured live AI commentary share right after rollout (`65 s` window, `26` balls):** **`0 / 26` (`0.0%`) LLM, `26 / 26` (`100%`) template** — Gemini free-tier daily quota was exhausted by the earlier unthrottled `24/min` commentary loop. Both moderation (`92 ms` → `fallback_approved`, `fallbackUsed: true`) and Ask (`502 ms` → deterministic `facts` answer) degraded gracefully with zero errors and zero ball delays.
-  - **Unit tests (`npm test`):** **4 files, 22/22 passed** (including per-minute cap, wicket/boundary priority, and `429` cooldown tests).
+  - **Measured live AI commentary share right after rollout (`65 s` window, `26` balls):** **`0 / 26` (`0.0%`) LLM, `26 / 26` (`100%`) template** — Gemini free-tier daily quota had been exhausted by the earlier unthrottled `24/min` loop. Both moderation (`92 ms` → `fallback_approved`, `fallbackUsed: true`) and Ask (`502 ms` → deterministic `facts` answer) degraded gracefully with zero errors.
 - **GitHub Actions CI/CD:** Run `52099547804` — all 3 jobs passed (`Build & Unit Tests`, `Contract, Load & Playwright E2E`, `Deploy`).
 - **Live contract tests on Aiven + Render (`scripts/contract-test.mjs`, incl. admin login + simulate):** **ALL PASSED**.
 - **Live 30s offline `wss://` reconnect on Aiven + Render (`scripts/verify-specifics.mjs`):** **PASSED** — received `12` balls (`27..38`), `0` missed, `0` duplicates; Ask matched scorecard (`32/1`, `4.0` ov); unsupported & prompt-injection refused; VAPID key active.

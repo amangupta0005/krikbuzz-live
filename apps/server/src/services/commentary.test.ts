@@ -3,12 +3,14 @@ import type { BallEvent } from "@krikbuzz/shared";
 
 const mockRedisSet = vi.fn().mockResolvedValue("OK");
 const mockRedisPublish = vi.fn().mockResolvedValue(1);
+const mockRedisEval = vi.fn().mockResolvedValue(1);
 const mockUpdateCommentary = vi.fn().mockResolvedValue(undefined);
 
 vi.mock("../redis/client.js", () => ({
   redis: {
     set: (...args: unknown[]) => mockRedisSet(...args),
     publish: (...args: unknown[]) => mockRedisPublish(...args),
+    eval: (...args: unknown[]) => mockRedisEval(...args),
   },
   matchChannel: (matchId: string) => `match:${matchId}:events`,
 }));
@@ -18,6 +20,8 @@ vi.mock("../db/balls.js", () => ({
 }));
 
 import {
+  dailyCommentaryKey,
+  pacificDateKey,
   resetCommentaryBudgetForTests,
   scheduleBallCommentary,
   shouldCallLLMForCommentary,
@@ -43,8 +47,10 @@ const sampleBall: BallEvent = {
 
 describe("scheduleBallCommentary", () => {
   it("makes zero LLM calls when no clients are connected and emits template commentary", async () => {
+    resetCommentaryBudgetForTests();
     mockRedisSet.mockClear();
     mockRedisPublish.mockClear();
+    mockRedisEval.mockReset().mockResolvedValue(1);
     mockUpdateCommentary.mockClear();
 
     const llmComplete = vi.fn().mockResolvedValue("Should never be called");
@@ -54,6 +60,7 @@ describe("scheduleBallCommentary", () => {
     await new Promise((r) => setTimeout(r, 25));
 
     expect(llmComplete).not.toHaveBeenCalled();
+    expect(mockRedisEval).not.toHaveBeenCalled();
     expect(mockUpdateCommentary).toHaveBeenCalledTimes(1);
     expect(mockRedisPublish).toHaveBeenCalledTimes(1);
 
@@ -67,10 +74,11 @@ describe("scheduleBallCommentary", () => {
     expect(payload.text).toContain("FOUR");
   });
 
-  it("calls LLM when subscribers > 0", async () => {
+  it("calls LLM when subscribers > 0 and daily + minute quotas allow", async () => {
     resetCommentaryBudgetForTests();
     mockRedisSet.mockClear();
     mockRedisPublish.mockClear();
+    mockRedisEval.mockReset().mockResolvedValue(1);
     mockUpdateCommentary.mockClear();
 
     const llmComplete = vi.fn().mockResolvedValue("Cracking drive through extra cover!");
@@ -79,6 +87,7 @@ describe("scheduleBallCommentary", () => {
     scheduleBallCommentary(sampleBall, 3, llm);
     await new Promise((r) => setTimeout(r, 25));
 
+    expect(mockRedisEval).toHaveBeenCalledTimes(1);
     expect(llmComplete).toHaveBeenCalledTimes(1);
     const payload = JSON.parse(mockRedisPublish.mock.calls[0]?.[1] as string) as {
       source: string;
@@ -88,20 +97,49 @@ describe("scheduleBallCommentary", () => {
     expect(payload.text).toBe("Cracking drive through extra cover!");
   });
 
+  it("falls back to template when Redis daily commentary cap is exhausted", async () => {
+    resetCommentaryBudgetForTests();
+    mockRedisSet.mockClear();
+    mockRedisPublish.mockClear();
+    mockRedisEval.mockReset().mockResolvedValue(0);
+    mockUpdateCommentary.mockClear();
+
+    const llmComplete = vi.fn().mockResolvedValue("Should not call when daily cap hit");
+    const llm = { name: "openai", complete: llmComplete };
+
+    scheduleBallCommentary(sampleBall, 3, llm);
+    await new Promise((r) => setTimeout(r, 25));
+
+    expect(mockRedisEval).toHaveBeenCalledTimes(1);
+    expect(llmComplete).not.toHaveBeenCalled();
+    const payload = JSON.parse(mockRedisPublish.mock.calls[0]?.[1] as string) as {
+      source: string;
+    };
+    expect(payload.source).toBe("template");
+  });
+
+  it("computes Pacific time date keys rolling over at midnight PT", () => {
+    // 2026-12-28T07:59:59Z is 2026-12-27 23:59:59 PST (UTC-8)
+    expect(pacificDateKey(new Date("2026-12-28T07:59:59Z"))).toBe("2026-12-27");
+    // 2026-12-28T08:00:00Z is 2026-12-28 00:00:00 PST (midnight reset)
+    expect(pacificDateKey(new Date("2026-12-28T08:00:00Z"))).toBe("2026-12-28");
+    expect(dailyCommentaryKey(new Date("2026-12-28T08:00:00Z"))).toBe(
+      "commentary:daily:2026-12-28",
+    );
+  });
+
   it("caps commentary calls per minute and reserves headroom for wickets/boundaries", () => {
     resetCommentaryBudgetForTests();
     const t0 = 1_000_000;
-    // First 4 normal balls allowed (half of 8/min cap)
     for (let i = 0; i < 4; i++) {
       expect(shouldCallLLMForCommentary({ isWicket: false, runsBat: 1 }, t0 + i * 10)).toBe(true);
     }
-    // 5th normal ball blocked to preserve quota
     expect(shouldCallLLMForCommentary({ isWicket: false, runsBat: 0 }, t0 + 50)).toBe(false);
-    // Wickets & boundaries still allowed up to total cap (8/min)
     for (let i = 0; i < 4; i++) {
-      expect(shouldCallLLMForCommentary({ isWicket: i === 0, runsBat: i === 0 ? 0 : 4 }, t0 + 100 + i * 10)).toBe(true);
+      expect(
+        shouldCallLLMForCommentary({ isWicket: i === 0, runsBat: i === 0 ? 0 : 4 }, t0 + 100 + i * 10),
+      ).toBe(true);
     }
-    // 9th call in same minute blocked even for wicket
     expect(shouldCallLLMForCommentary({ isWicket: true, runsBat: 0 }, t0 + 200)).toBe(false);
   });
 
@@ -109,6 +147,7 @@ describe("scheduleBallCommentary", () => {
     resetCommentaryBudgetForTests();
     mockRedisSet.mockClear();
     mockRedisPublish.mockClear();
+    mockRedisEval.mockReset().mockResolvedValue(1);
     mockUpdateCommentary.mockClear();
 
     const llmComplete = vi.fn().mockResolvedValue("Should not call during 429 backoff");

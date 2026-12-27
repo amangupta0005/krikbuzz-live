@@ -8,18 +8,38 @@ import type { LLMProvider } from "../llm/provider.js";
 import { logger } from "../logger.js";
 import { matchChannel, redis } from "../redis/client.js";
 
-// Reserve Gemini RPM quota for moderation & Ask by capping commentary LLM calls.
+// Reserve Gemini RPM & RPD quota for moderation & Ask by capping commentary LLM calls.
+// Default daily cap (300/day) stays well below typical Gemini Flash-Lite free-tier RPD (~1,500/day),
+// resetting daily at midnight Pacific Time (America/Los_Angeles).
 const MAX_COMMENTARY_CALLS_PER_MIN = Number.parseInt(
   process.env.COMMENTARY_MAX_PER_MIN ?? "8",
   10,
 );
+const MAX_COMMENTARY_CALLS_PER_DAY = Number.parseInt(
+  process.env.COMMENTARY_MAX_PER_DAY ?? "300",
+  10,
+);
 const NORMAL_BALL_RESERVED_CAP = Math.max(1, Math.floor(MAX_COMMENTARY_CALLS_PER_MIN / 2));
 const WINDOW_MS = 60_000;
+const DAILY_KEY_TTL_SEC = 172_800; // 48 hours
 
 const callTimestamps: number[] = [];
 
 export function resetCommentaryBudgetForTests(): void {
   callTimestamps.length = 0;
+}
+
+export function pacificDateKey(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Los_Angeles",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+export function dailyCommentaryKey(date: Date = new Date()): string {
+  return `commentary:daily:${pacificDateKey(date)}`;
 }
 
 export function isHighPriorityBall(ball: Pick<BallEvent, "isWicket" | "runsBat">): boolean {
@@ -41,9 +61,48 @@ export function shouldCallLLMForCommentary(
 }
 
 /**
+ * Atomically checks and increments the daily commentary counter in Redis (midnight PT reset).
+ * Returns true if under cap, false if cap reached or Redis unavailable.
+ */
+const DAILY_CAP_LUA = `
+local key = KEYS[1]
+local limit = tonumber(ARGV[1])
+local ttl = tonumber(ARGV[2])
+local current = tonumber(redis.call('GET', key) or '0')
+if current >= limit then
+  return 0
+end
+local nextVal = redis.call('INCR', key)
+if nextVal == 1 then
+  redis.call('EXPIRE', key, ttl)
+end
+return 1
+`;
+
+export async function consumeDailyCommentaryQuota(
+  limit = MAX_COMMENTARY_CALLS_PER_DAY,
+  date: Date = new Date(),
+): Promise<boolean> {
+  try {
+    const key = dailyCommentaryKey(date);
+    const allowed = await redis.eval(
+      DAILY_CAP_LUA,
+      1,
+      key,
+      String(limit),
+      String(DAILY_KEY_TTL_SEC),
+    );
+    return allowed === 1;
+  } catch (err) {
+    logger.warn({ err }, "Daily commentary quota check failed; falling back to template");
+    return false;
+  }
+}
+
+/**
  * Generates one line of commentary asynchronously from ONLY the given ball's data.
  * Never blocks or delays the ball broadcast.
- * Uses deterministic templates when nobody is watching, quota is capped, 429 backoff is active, or LLM fails.
+ * Uses deterministic templates when nobody is watching, minute/daily quota is capped, 429 backoff is active, or LLM fails.
  */
 export function scheduleBallCommentary(
   ball: BallEvent,
@@ -70,7 +129,8 @@ export function scheduleBallCommentary(
         subscriberCount > 0 &&
         llm.name !== "fallback" &&
         !rateLimited &&
-        shouldCallLLMForCommentary(ball)
+        shouldCallLLMForCommentary(ball) &&
+        (await consumeDailyCommentaryQuota())
       ) {
         const llmText = await llm.complete({
           system:
