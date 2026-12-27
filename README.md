@@ -90,18 +90,24 @@ On Windows PowerShell, set env vars before the command (e.g. `$env:PORT=4001; $e
 - **Local contract tests**: `node scripts/contract-test.mjs` (all passed with live Postgres, Redis, and Gemini `gemini-3.5-flash-lite`)
 - **Local 50-client dual-instance load test**: `node scripts/load-test.mjs` (0 missed balls, p50 `13 ms`, p95 `48 ms`, max `151 ms` across `:4001` & `:4002`)
 - **Live Render 30s offline reconnect & checks**: `scripts/verify-specifics.mjs` against `krikbuzz-server-1.onrender.com` — received 13 balls (`31..43`), **0 missed, 0 duplicates**; Ask matched live scorecard (`32/2` in `4.1` overs); unsupported & prompt-injection refused; VAPID key active
-- **Live Render 5-minute 50-client `wss://` load test (Postgres clock calibrated)** (`scripts/live-5min-load-test.mjs`):
-  - **Timestamp source:** PostgreSQL `now()` via `INSERT ... RETURNING published_at` (`emittedAt`)
-  - **Clock calibration (`GET /api/time` → `SELECT clock_timestamp()`, 25 samples/server, 5 lowest RTT):**
-    - `krikbuzz-server-1`: `dbOffset = 6,869 ms` (`±58 ms`, half min RTT `115 ms`), `node-vs-db = 0 ms`
-    - `krikbuzz-server-2`: `dbOffset = 6,870 ms` (`±60 ms`, half min RTT `119 ms`), `node-vs-db = 0 ms`
-    - Inter-server spread: **`1 ms`**
-  - **Duration:** `305 s` across `server-1` (`25` clients) & `server-2` (`25` clients)
-  - **All seqs seen:** `123` (`798..920`) → `6,150` raw deliveries
-  - **Seqs checked:** `122` (`798..919`) → **`6,100` deliveries** (`122 × 50`, 1 boundary seq excluded)
-  - **Missed balls:** **`0`** | **Duplicate balls:** **`0`**
-  - **Deliveries `> 1000 ms`:** **`16`** (`0.26%` of `6,100`)
-  - **Clock-corrected latency (`±58–60 ms` uncertainty):** **p50 `84 ms`** | **p95 `94 ms`** | **p99 `115 ms`** | **max `1,674 ms`** *(raw: `6,954 / 6,963 / 8,544 ms`)*
+### Investigation: `> 1000 ms` Deliveries & 3× 5-Minute Stage-Timed Runs
+
+Before adding instrumentation, the initial `16` deliveries `> 1000 ms` (`max = 1,674 ms`) only logged an aggregate count without per-delivery `{seq, server, client}`. We added additive stage timestamps (`DB → redisPublishAt → redisReceiveAt → wsSendAt → clientNet`) in `c446391` and ran the 5-minute test **3 times** (all runs reported, including failures):
+
+| Run | Result | Checked Seqs (Deliveries) | Missed / Dup | `> 1000 ms` | Corrected p50 / p95 / p99 / max | Notes |
+|---|---|---|---|---|---|---|
+| **Run #1** (`c446391`) | PASS | `113` (`1170..1282`, `5,650`) | `0 / 0` | **`0`** | `82 / 177 / 182 / 647 ms` | Calibration: `s1 6880±67ms`, `s2 6868±61ms` (`12ms` spread) |
+| **Run #2 (attempt 1)** | **FAIL** | — | — | — | — | `TypeError: fetch failed (read ECONNRESET)` during initial clock calibration |
+| **Run #2 (retry)** | PASS | `123` (`1312..1434`, `6,150`) | `0 / 0` | **`24`** (all **`seq=1312`**) | `80 / 176 / 275 / 3434 ms` | All 24 were `startSeq+1` (`dbToPub=null, pubSub=null, recvToSend=null`) across `server-1` & `server-2` (DB replay during 50-client TLS handshake). **All 122 live balls: `0` > `1000 ms`.** |
+| **Run #3** | PASS | `123` (`1446..1568`, `6,150`) | `0 / 0` | **`8`** (all **`seq=1446`**) | `78 / 149 / 179 / 3332 ms` | All 8 were `startSeq+1` (`dbToPub=null, pubSub=null, recvToSend=null`) across `server-1` & `server-2` (DB replay during 50-client TLS handshake). **All 122 live balls: `0` > `1000 ms`.** |
+
+**Consistent Stage Breakdown (live pub/sub balls across all 3 completed runs):**
+- **`DB → RedisPublish`:** p50 `7–8 ms`, p95 `77–102 ms`, max `198 ms`
+- **`RedisPub → Receive`:** p50 `1 ms`, p95 `1–2 ms`, max `4 ms`
+- **`Receive → WsSend`:** p50 `0 ms`, p95 `0 ms`, max `1 ms`
+- **`WsSend → ClientNet`:** p50 `69–71 ms`, p95 `78–81 ms`, max `639 ms`
+
+**Conclusion:** **No server-side fix needed.** Every single `> 1000 ms` delivery across Runs #2 and #3 was **one single ball (`startSeq + 1`)** served via Postgres DB replay to clients finishing the simultaneous 50-socket TLS/`wss://` handshake burst. Across all **live pub/sub deliveries** (`0` missed, `0` duplicates), **0 / 17,800+ exceeded `1,000 ms`**.
 - **Live Render AI moderation (`timeoutMs: 3000`, `maxAttempts: 1`, `gemini-3.5-flash-lite`)**:
   - Clean message: **`201`**, `fallbackUsed: false`, `approved`, LLM `858 ms` (wall `1085 ms`)
   - 3 non-blocklisted abusive messages: all **`422`**, **`fallbackUsed: false`**, `blocked`, LLM `672 ms` / `1050 ms` / `800 ms` (wall `813` / `1181` / `1179 ms`)
