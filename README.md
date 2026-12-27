@@ -90,7 +90,18 @@ On Windows PowerShell, set env vars before the command (e.g. `$env:PORT=4001; $e
 - **Local contract tests**: `node scripts/contract-test.mjs` (all passed with live Postgres, Redis, and Gemini `gemini-3.5-flash-lite`)
 - **Local 50-client dual-instance load test**: `node scripts/load-test.mjs` (0 missed balls, p50 `13 ms`, p95 `48 ms`, max `151 ms` across `:4001` & `:4002`)
 - **Live Render 30s offline reconnect & checks**: `scripts/verify-specifics.mjs` against `krikbuzz-server-1.onrender.com` — received 13 balls (`31..43`), **0 missed, 0 duplicates**; Ask matched live scorecard (`32/2` in `4.1` overs); unsupported & prompt-injection refused; VAPID key active
-- **Live Render 50-client `wss://` dual-instance test**: **25 clients on `server-1`, 25 clients on `server-2`**, 350 deliveries across seqs `157..162`, **0 missed balls** *(note: `p95 - p50 = 149 ms`, `max - p95 = 3 ms`; raw clock-skewed diff ~6.9s due to local host clock vs UTC)*
+- **Live Render 5-minute 50-client `wss://` load test** (`scripts/live-5min-load-test.mjs`):
+  - **Duration:** `305 s` across `krikbuzz-server-1` (`25` clients) & `krikbuzz-server-2` (`25` clients)
+  - **Seqs checked:** `121` (`453..573`), **Total deliveries:** `6,100`
+  - **Missed balls:** **`0`** | **Duplicate balls:** **`0`**
+  - **Clock offset (`local - serverUtc`):** `6,784 ms` (estimated via 10 RTT-midpoint HTTP `Date` samples)
+  - **Clock-corrected latency:** **p50 `171 ms`** | **p95 `180 ms`** | **p99 `186 ms`** | **max `457 ms`** *(raw: `6955 / 6964 / 7241 ms`)*
+- **Live Render AI moderation (`timeoutMs: 3000`, `maxAttempts: 1`, `gemini-3.5-flash-lite`)**:
+  - Clean message: **`201`**, `fallbackUsed: false`, `approved`, LLM `858 ms` (wall `1085 ms`)
+  - 3 non-blocklisted abusive messages: all **`422`**, **`fallbackUsed: false`**, `blocked`, LLM `672 ms` / `1050 ms` / `800 ms` (wall `813` / `1181` / `1179 ms`)
+- **Live Render Gemini latency (end-to-end)**:
+  - `POST /api/matches/demo/ask`: `200`, `source: "llm_verified"`, wall `1397 ms`
+  - `GET /api/matches/demo/summary` (3 highlights): `200`, `source: "llm_verified"`, wall `807 ms`
 - **Simulator failover (measured in Postgres)**: killed active simulator (`seq=837`); standby took over at `seq=838` with **`2,526 ms`** inter-ball gap (under `3 s`)
 - **Playwright E2E**: `npx playwright test` (2/2 passed in `6.3s` against `http://localhost:3005`)
 - **Live LLM verification (`gemini-3.5-flash-lite`)**: commentary (`1567 ms`), moderation (`1443 ms`), ask phrasing (`1132 ms`), innings summary (`1189 ms`) — all `fallbackUsed: false`
