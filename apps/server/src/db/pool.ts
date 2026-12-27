@@ -16,7 +16,7 @@ const normalizedUrl = needsTls
 export const pool = new Pool({
   connectionString: normalizedUrl,
   ...(needsTls ? { ssl: { rejectUnauthorized: false } } : {}),
-  max: 20,
+  max: Number.parseInt(process.env.PG_POOL_MAX ?? "8", 10),
   idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 5_000,
+  connectionTimeoutMillis: 15_000,
 });
