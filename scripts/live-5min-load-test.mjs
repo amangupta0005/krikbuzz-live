@@ -1,33 +1,51 @@
 import WebSocket from "ws";
 
-const INSTANCES = (
+const HTTP_INSTANCES = (
+  process.env.HTTP_INSTANCES ??
+  "https://krikbuzz-server-1.onrender.com,https://krikbuzz-server-2.onrender.com"
+).split(",");
+const WS_INSTANCES = (
   process.env.WS_INSTANCES ??
   "wss://krikbuzz-server-1.onrender.com,wss://krikbuzz-server-2.onrender.com"
 ).split(",");
-const API_URL = process.env.API_URL ?? "https://krikbuzz-server-1.onrender.com";
 const MATCH_ID = process.env.MATCH_ID ?? "demo";
 const CLIENT_COUNT = Number.parseInt(process.env.CLIENT_COUNT ?? "50", 10);
 const DURATION_MS = Number.parseInt(process.env.DURATION_MS ?? "305000", 10);
+const SAMPLES_PER_SERVER = Number.parseInt(process.env.CLOCK_SAMPLES ?? "25", 10);
 
-async function measureClockOffsetMs() {
-  // Warm up + take 10 RTT samples against server Date header (second granularity)
-  // Average midpoint difference across samples cancels out sub-second quantization.
-  const offsets = [];
-  for (let i = 0; i < 10; i++) {
+async function calibrateServerClock(baseUrl) {
+  // Warm up connection once so TLS handshake doesn't skew RTT
+  await fetch(`${baseUrl}/api/time`).catch(() => undefined);
+
+  const samples = [];
+  for (let i = 0; i < SAMPLES_PER_SERVER; i++) {
     const t0 = Date.now();
-    const res = await fetch(`${API_URL}/api/health`);
+    const res = await fetch(`${baseUrl}/api/time`);
     const t1 = Date.now();
-    const dateHdr = res.headers.get("date");
-    if (dateHdr) {
-      const serverSecMs = Date.parse(dateHdr);
-      // Server Date header truncates to whole second; add 500ms expected center.
-      const rttMidLocal = (t0 + t1) / 2;
-      offsets.push(rttMidLocal - (serverSecMs + 500));
-    }
-    await new Promise((r) => setTimeout(r, 170));
+    const { serverTime } = await res.json();
+    const rtt = t1 - t0;
+    const midpoint = (t0 + t1) / 2;
+    const offset = midpoint - serverTime; // local - serverUtc
+    samples.push({ rtt, offset });
+    await new Promise((r) => setTimeout(r, 80));
   }
-  offsets.sort((a, b) => a - b);
-  return Math.round(offsets[Math.floor(offsets.length / 2)] ?? 0);
+
+  samples.sort((a, b) => a.rtt - b.rtt);
+  const best = samples.slice(0, 5);
+  const avgOffset = best.reduce((acc, s) => acc + s.offset, 0) / best.length;
+  const minRtt = best[0].rtt;
+  const maxBestRtt = best[best.length - 1].rtt;
+  const uncertaintyMs = Math.round(maxBestRtt / 2);
+
+  return {
+    baseUrl,
+    samples: samples.length,
+    bestCount: best.length,
+    minRttMs: minRtt,
+    maxBestRttMs: maxBestRtt,
+    offsetMs: Math.round(avgOffset),
+    uncertaintyMs,
+  };
 }
 
 function percentile(sorted, p) {
@@ -37,27 +55,49 @@ function percentile(sorted, p) {
 }
 
 async function main() {
-  const clockOffsetMs = await measureClockOffsetMs();
-  console.log(`Estimated clock offset (local - serverUtc): ${clockOffsetMs} ms`);
+  console.log(`Calibrating clocks (${SAMPLES_PER_SERVER} samples/server, keeping 5 lowest RTT)...`);
+  const calibrations = [];
+  for (const httpUrl of HTTP_INSTANCES) {
+    const cal = await calibrateServerClock(httpUrl);
+    calibrations.push(cal);
+    console.log(
+      `  ${cal.baseUrl}: offset=${cal.offsetMs} ms (±${cal.uncertaintyMs} ms), best RTT=${cal.minRttMs}..${cal.maxBestRttMs} ms`,
+    );
+  }
 
-  const ballsRes = await fetch(`${API_URL}/api/matches/${MATCH_ID}/balls?since=0`).then((r) => r.json());
-  const startSeq = ballsRes.balls.length > 0 ? ballsRes.balls[ballsRes.balls.length - 1].seq : 0;
+  const offsetByWsIndex = HTTP_INSTANCES.map((_, idx) => calibrations[idx].offsetMs);
+  const serverSpreadMs =
+    calibrations.length > 1
+      ? Math.abs(calibrations[0].offsetMs - calibrations[1].offsetMs)
+      : 0;
+  console.log(`Inter-server clock offset spread: ${serverSpreadMs} ms`);
   console.log(
-    `Connecting ${CLIENT_COUNT} wss:// clients across ${INSTANCES.join(", ")} (since=${startSeq}) for ${Math.round(DURATION_MS / 1000)}s...`,
+    "Ball timestamp source: PostgreSQL now() via INSERT ... RETURNING published_at (emittedAt).",
   );
 
-  const perInstanceCount = Object.fromEntries(INSTANCES.map((u) => [u, 0]));
+  const apiUrl = HTTP_INSTANCES[0];
+  const ballsRes = await fetch(`${apiUrl}/api/matches/${MATCH_ID}/balls?since=0`).then((r) =>
+    r.json(),
+  );
+  const startSeq = ballsRes.balls.length > 0 ? ballsRes.balls[ballsRes.balls.length - 1].seq : 0;
+  console.log(
+    `\nConnecting ${CLIENT_COUNT} wss:// clients across ${WS_INSTANCES.join(", ")} (since=${startSeq}) for ${Math.round(DURATION_MS / 1000)}s...`,
+  );
+
+  const perInstanceCount = Object.fromEntries(WS_INSTANCES.map((u) => [u, 0]));
   const receivedByClient = Array.from({ length: CLIENT_COUNT }, () => new Set());
   const duplicatesByClient = Array.from({ length: CLIENT_COUNT }, () => 0);
+  const deliveries = []; // { seq, rawMs, correctedMs }
   const allSeqs = new Set();
-  const rawLatencies = [];
-  const correctedLatencies = [];
   const clients = [];
 
   await Promise.all(
     Array.from({ length: CLIENT_COUNT }, (_, i) => {
-      const wsBase = INSTANCES[i % INSTANCES.length];
+      const idx = i % WS_INSTANCES.length;
+      const wsBase = WS_INSTANCES[idx];
+      const clientOffsetMs = offsetByWsIndex[idx];
       perInstanceCount[wsBase]++;
+
       return new Promise((resolve, reject) => {
         const ws = new WebSocket(`${wsBase}/ws?matchId=${MATCH_ID}&since=${startSeq}`);
         clients.push(ws);
@@ -75,8 +115,9 @@ async function main() {
             allSeqs.add(msg.seq);
             const emittedUtc = Date.parse(msg.emittedAt);
             if (Number.isFinite(emittedUtc)) {
-              rawLatencies.push(receivedLocal - emittedUtc);
-              correctedLatencies.push(Math.max(0, receivedLocal - clockOffsetMs - emittedUtc));
+              const rawMs = receivedLocal - emittedUtc;
+              const correctedMs = Math.max(0, rawMs - clientOffsetMs);
+              deliveries.push({ seq: msg.seq, rawMs, correctedMs });
             }
           }
         });
@@ -92,8 +133,8 @@ async function main() {
   for (const ws of clients) ws.close();
 
   const sortedSeqs = [...allSeqs].sort((a, b) => a - b);
-  // Exclude the very last in-flight seq at disconnect boundary
   const checkedSeqs = sortedSeqs.length > 2 ? sortedSeqs.slice(0, -1) : sortedSeqs;
+  const checkedSet = new Set(checkedSeqs);
 
   let missedBalls = 0;
   let duplicateBalls = 0;
@@ -104,22 +145,24 @@ async function main() {
     }
   }
 
-  rawLatencies.sort((a, b) => a - b);
-  correctedLatencies.sort((a, b) => a - b);
+  const checkedDeliveries = deliveries.filter((d) => checkedSet.has(d.seq));
+  const rawLatencies = checkedDeliveries.map((d) => d.rawMs).sort((a, b) => a - b);
+  const correctedLatencies = checkedDeliveries.map((d) => d.correctedMs).sort((a, b) => a - b);
+  const over1000Ms = correctedLatencies.filter((ms) => ms > 1000).length;
 
-  console.log("\n=== 5-MINUTE LIVE RENDER 50-CLIENT WSS LOAD TEST ===");
-  console.log(`Duration:        ${actualDurationSec} s`);
-  console.log(`Instances:       ${JSON.stringify(perInstanceCount)}`);
-  console.log(`Seqs checked:    ${checkedSeqs.length} (${checkedSeqs[0]}..${checkedSeqs[checkedSeqs.length - 1]})`);
-  console.log(`Total deliveries:${correctedLatencies.length}`);
-  console.log(`Missed balls:    ${missedBalls}`);
-  console.log(`Duplicate balls: ${duplicateBalls}`);
-  console.log(`Clock offset:    ${clockOffsetMs} ms (local - serverUtc)`);
-  console.log(`Raw p50/p95/max: ${percentile(rawLatencies, 50)} / ${percentile(rawLatencies, 95)} / ${Math.round(rawLatencies[rawLatencies.length - 1] ?? 0)} ms`);
-  console.log(`Corrected p50:   ${percentile(correctedLatencies, 50)} ms`);
-  console.log(`Corrected p95:   ${percentile(correctedLatencies, 95)} ms`);
-  console.log(`Corrected p99:   ${percentile(correctedLatencies, 99)} ms`);
-  console.log(`Corrected max:   ${Math.round(correctedLatencies[correctedLatencies.length - 1] ?? 0)} ms`);
+  console.log("\n=== 5-MINUTE LIVE RENDER 50-CLIENT WSS LOAD TEST (MS CALIBRATED) ===");
+  console.log(`Duration:           ${actualDurationSec} s`);
+  console.log(`Instances:          ${JSON.stringify(perInstanceCount)}`);
+  console.log(`All seqs seen:      ${sortedSeqs.length} (${sortedSeqs[0]}..${sortedSeqs[sortedSeqs.length - 1]}) -> ${deliveries.length} raw deliveries`);
+  console.log(`Seqs checked:       ${checkedSeqs.length} (${checkedSeqs[0]}..${checkedSeqs[checkedSeqs.length - 1]}) -> ${checkedDeliveries.length} deliveries (1 boundary seq excluded)`);
+  console.log(`Missed balls:       ${missedBalls}`);
+  console.log(`Duplicate balls:    ${duplicateBalls}`);
+  console.log(`Deliveries >1000ms: ${over1000Ms}`);
+  console.log(`Raw p50/p95/max:    ${percentile(rawLatencies, 50)} / ${percentile(rawLatencies, 95)} / ${Math.round(rawLatencies[rawLatencies.length - 1] ?? 0)} ms`);
+  console.log(`Corrected p50:      ${percentile(correctedLatencies, 50)} ms`);
+  console.log(`Corrected p95:      ${percentile(correctedLatencies, 95)} ms`);
+  console.log(`Corrected p99:      ${percentile(correctedLatencies, 99)} ms`);
+  console.log(`Corrected max:      ${Math.round(correctedLatencies[correctedLatencies.length - 1] ?? 0)} ms`);
 }
 
 main().catch((err) => {

@@ -101,6 +101,11 @@ export function createApp(llm: LLMProvider) {
     res.json({ status: "ok" });
   });
 
+  // Millisecond server time for latency / clock-offset calibration (keeps /api/health contract exact)
+  app.get("/api/time", (_req, res) => {
+    res.json({ serverTime: Date.now() });
+  });
+
   // Contract: POST /api/auth/signup {email, password, name} -> {token, user} (always fan)
   app.post("/api/auth/signup", async (req: Request, res: Response) => {
     const parsed = SignupRequestSchema.safeParse(req.body);
