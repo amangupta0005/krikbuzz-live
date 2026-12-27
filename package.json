@@ -20,6 +20,7 @@
     "docker:infra": "docker compose up -d postgres redis"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   },

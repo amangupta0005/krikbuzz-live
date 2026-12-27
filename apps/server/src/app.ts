@@ -585,6 +585,11 @@ export function createApp(llm: LLMProvider) {
     res.json({ summary: fallbackSummary });
   });
 
+  // Extra: Expose VAPID public key for closed-app Web Push subscription
+  app.get("/api/matches/:id/push/public-key", (_req: Request, res: Response) => {
+    res.json({ publicKey: config.vapidPublicKey || null });
+  });
+
   // Extra: Store Web Push subscription for wicket alerts
   app.post("/api/matches/:id/push/subscribe", async (req: Request, res: Response) => {
     const matchId = String(req.params.id ?? "").trim();

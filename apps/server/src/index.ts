@@ -7,6 +7,7 @@ import { createLLMProvider } from "./llm/provider.js";
 import { logger } from "./logger.js";
 import { redis, redisSub } from "./redis/client.js";
 import { scheduleBallCommentary } from "./services/commentary.js";
+import { scheduleWicketPush } from "./services/push.js";
 import { MatchWsHub } from "./ws/hub.js";
 
 async function main() {
@@ -19,6 +20,7 @@ async function main() {
   const hub = new MatchWsHub(server, {
     onBallObserved: (ball, subscriberCount) => {
       scheduleBallCommentary(ball, subscriberCount, llm);
+      if (ball.isWicket) scheduleWicketPush(ball);
     },
   });
 

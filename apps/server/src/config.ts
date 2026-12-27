@@ -31,5 +31,17 @@ export const config = {
   llmModel: process.env.LLM_MODEL ?? "gpt-4o-mini",
   llmBaseUrl: process.env.LLM_BASE_URL ?? "https://api.openai.com/v1",
   llmTimeoutMs: Number.parseInt(process.env.LLM_TIMEOUT_MS ?? "4000", 10),
+  vapidPublicKey: process.env.VAPID_PUBLIC_KEY ?? "",
+  vapidPrivateKey: process.env.VAPID_PRIVATE_KEY ?? "",
+  vapidSubject: process.env.VAPID_SUBJECT ?? "mailto:admin@krikbuzz.live",
   logLevel: process.env.LOG_LEVEL ?? "info",
 } as const;
+
+if (process.env.NODE_ENV === "production") {
+  if (!process.env.JWT_SECRET || config.jwtSecret === "dev-only-change-me-krikbuzz-secret-key") {
+    throw new Error("JWT_SECRET must be explicitly set in production");
+  }
+  if (!process.env.ADMIN_PASSWORD || config.adminPassword === "AdminChangeMe123!") {
+    throw new Error("ADMIN_PASSWORD must be explicitly set in production");
+  }
+}

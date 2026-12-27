@@ -473,7 +473,36 @@ export function MatchCentre({ matchId }: { matchId: string }) {
 
   async function enableWicketAlerts() {
     if (typeof window === "undefined" || !("Notification" in window)) return;
-    await Notification.requestPermission();
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") return;
+
+    // Register real Web Push subscription (VAPID) for closed-app notifications
+    if ("serviceWorker" in navigator) {
+      try {
+        const keyRes = await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/push/public-key`);
+        const { publicKey } = (await keyRes.json()) as { publicKey?: string | null };
+        if (publicKey) {
+          const reg = await navigator.serviceWorker.ready;
+          const padding = "=".repeat((4 - (publicKey.length % 4)) % 4);
+          const base64 = (publicKey + padding).replace(/-/g, "+").replace(/_/g, "/");
+          const raw = window.atob(base64);
+          const applicationServerKey = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) applicationServerKey[i] = raw.charCodeAt(i);
+
+          const sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey,
+          });
+          await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/push/subscribe`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(sub.toJSON()),
+          });
+        }
+      } catch {
+        // Fallback to foreground Notification API already handled on wicket event
+      }
+    }
   }
 
   async function handleLoadSummary() {
