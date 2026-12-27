@@ -14,7 +14,7 @@ const DURATION_MS = Number.parseInt(process.env.DURATION_MS ?? "305000", 10);
 const SAMPLES_PER_SERVER = Number.parseInt(process.env.CLOCK_SAMPLES ?? "25", 10);
 
 async function calibrateServerClock(baseUrl) {
-  // Warm up connection once so TLS handshake doesn't skew RTT
+  // Warm up connection once so TLS handshake & DB pool don't skew RTT
   await fetch(`${baseUrl}/api/time`).catch(() => undefined);
 
   const samples = [];
@@ -22,20 +22,23 @@ async function calibrateServerClock(baseUrl) {
     const t0 = Date.now();
     const res = await fetch(`${baseUrl}/api/time`);
     const t1 = Date.now();
-    const { serverTime } = await res.json();
+    const { serverTime, dbTime } = await res.json();
     const rtt = t1 - t0;
     const midpoint = (t0 + t1) / 2;
-    const offset = midpoint - serverTime; // local - serverUtc
-    samples.push({ rtt, offset });
+    const clockTime = Number.isFinite(dbTime) ? dbTime : serverTime;
+    const offset = midpoint - clockTime; // local - postgresUtc (exact clock that stamps emittedAt)
+    const nodeVsDbMs = serverTime - clockTime;
+    samples.push({ rtt, offset, nodeVsDbMs, hasDbTime: Number.isFinite(dbTime) });
     await new Promise((r) => setTimeout(r, 80));
   }
 
   samples.sort((a, b) => a.rtt - b.rtt);
   const best = samples.slice(0, 5);
   const avgOffset = best.reduce((acc, s) => acc + s.offset, 0) / best.length;
+  const avgNodeVsDb = best.reduce((acc, s) => acc + s.nodeVsDbMs, 0) / best.length;
   const minRtt = best[0].rtt;
   const maxBestRtt = best[best.length - 1].rtt;
-  const uncertaintyMs = Math.round(maxBestRtt / 2);
+  const uncertaintyMs = Math.round(minRtt / 2);
 
   return {
     baseUrl,
@@ -44,6 +47,8 @@ async function calibrateServerClock(baseUrl) {
     minRttMs: minRtt,
     maxBestRttMs: maxBestRtt,
     offsetMs: Math.round(avgOffset),
+    nodeVsDbMs: Math.round(avgNodeVsDb),
+    hasDbTime: best.every((s) => s.hasDbTime),
     uncertaintyMs,
   };
 }
@@ -61,7 +66,7 @@ async function main() {
     const cal = await calibrateServerClock(httpUrl);
     calibrations.push(cal);
     console.log(
-      `  ${cal.baseUrl}: offset=${cal.offsetMs} ms (±${cal.uncertaintyMs} ms), best RTT=${cal.minRttMs}..${cal.maxBestRttMs} ms`,
+      `  ${cal.baseUrl}: dbOffset=${cal.offsetMs} ms (±${cal.uncertaintyMs} ms = half min RTT ${cal.minRttMs} ms), best RTT=${cal.minRttMs}..${cal.maxBestRttMs} ms, node-vs-db=${cal.nodeVsDbMs} ms (hasDbTime=${cal.hasDbTime})`,
     );
   }
 

@@ -101,9 +101,13 @@ export function createApp(llm: LLMProvider) {
     res.json({ status: "ok" });
   });
 
-  // Millisecond server time for latency / clock-offset calibration (keeps /api/health contract exact)
-  app.get("/api/time", (_req, res) => {
-    res.json({ serverTime: Date.now() });
+  // Millisecond server & Postgres clock time for latency calibration (keeps /api/health contract exact)
+  app.get("/api/time", async (_req, res) => {
+    const dbRes = await pool.query<{ db_time: string }>(
+      `SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint AS db_time`,
+    );
+    const dbTime = Number(dbRes.rows[0]?.db_time ?? Date.now());
+    res.json({ serverTime: Date.now(), dbTime });
   });
 
   // Contract: POST /api/auth/signup {email, password, name} -> {token, user} (always fan)
