@@ -1,4 +1,4 @@
-import webpush from "web-push";
+import * as webpush from "web-push";
 import type { BallEvent } from "@krikbuzz/shared";
 import { config } from "../config.js";
 import { pool } from "../db/pool.js";
