@@ -37,6 +37,8 @@ export async function moderateChatMessage(
     user: `<message>${text.slice(0, 280)}</message>`,
     maxTokens: 5,
     temperature: 0,
+    timeoutMs: 1200,
+    maxAttempts: 1,
   });
 
   if (verdict === null) {

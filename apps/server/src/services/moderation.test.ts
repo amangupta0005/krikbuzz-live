@@ -48,4 +48,20 @@ describe("chat moderation", () => {
     expect(res.allowed).toBe(true);
     expect(res.status).toBe("approved");
   });
+
+  it("uses tight timeout (1200ms) and single attempt for fast fallback", async () => {
+    let seenOpts: { timeoutMs?: number; maxAttempts?: number } | undefined;
+    const spyLLM: LLMProvider = {
+      name: "spy",
+      async complete(opts) {
+        seenOpts = opts;
+        return null;
+      },
+    };
+    const res = await moderateChatMessage("Clean cheer for the team!", spyLLM);
+    expect(seenOpts?.timeoutMs).toBe(1200);
+    expect(seenOpts?.maxAttempts).toBe(1);
+    expect(res.allowed).toBe(true);
+    expect(res.status).toBe("fallback_approved");
+  });
 });

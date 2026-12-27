@@ -7,6 +7,7 @@ export interface LLMCompleteOptions {
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
+  maxAttempts?: number;
 }
 
 export interface LLMProvider {
@@ -33,7 +34,7 @@ class OpenAICompatibleProvider implements LLMProvider {
 
   async complete(opts: LLMCompleteOptions): Promise<string | null> {
     const timeoutMs = opts.timeoutMs ?? this.defaultTimeoutMs;
-    const maxAttempts = 2;
+    const maxAttempts = opts.maxAttempts ?? 2;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const controller = new AbortController();

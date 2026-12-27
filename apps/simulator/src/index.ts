@@ -24,8 +24,9 @@ const DATABASE_URL =
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:6379";
 const MATCH_ID = process.env.SIMULATOR_MATCH_ID ?? "demo";
 const INTERVAL_MS = Number.parseInt(process.env.SIMULATOR_INTERVAL_MS ?? "2500", 10);
-const LOCK_TTL_MS = 10_000;
-const LOCK_RENEW_MS = 3_000;
+const LOCK_TTL_MS = 1_800;
+const LOCK_RENEW_MS = 500;
+const LOCK_POLL_MS = 250;
 
 const logger = pino({
   level: process.env.LOG_LEVEL ?? "info",
@@ -376,7 +377,7 @@ async function main() {
       if (!hasLock) {
         hasLock = await tryAcquireLock();
         if (hasLock) {
-          logger.info({ lockKey: LOCK_KEY }, "Acquired simulator Redis lock");
+          logger.info({ lockKey: LOCK_KEY, ttlMs: LOCK_TTL_MS }, "Acquired simulator Redis lock");
           renewTimer = setInterval(() => {
             void redis
               .eval(RENEW_LUA, 1, LOCK_KEY, LOCK_TOKEN, String(LOCK_TTL_MS))
@@ -391,6 +392,22 @@ async function main() {
               .catch((err) => logger.error({ err }, "Lock renew error"));
           }, LOCK_RENEW_MS);
 
+          // On takeover, immediately fire a ball if the previous ball is stale (>= INTERVAL_MS - 300ms)
+          // so the inter-ball failover gap stays under 3s.
+          try {
+            const lastBallRes = await pool.query<{ published_at: Date }>(
+              `SELECT published_at FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT 1`,
+              [MATCH_ID],
+            );
+            const lastPublished = lastBallRes.rows[0]?.published_at?.getTime() ?? 0;
+            const elapsed = Date.now() - lastPublished;
+            if (elapsed >= INTERVAL_MS - 300) {
+              await persistAndPublishNextBall();
+            }
+          } catch (err) {
+            logger.error({ err }, "Immediate takeover ball failed");
+          }
+
           tickTimer = setInterval(() => {
             if (!hasLock || stopping) return;
             void persistAndPublishNextBall().catch((err) =>
@@ -399,7 +416,7 @@ async function main() {
           }, INTERVAL_MS);
         }
       }
-      await new Promise((r) => setTimeout(r, 2000));
+      await new Promise((r) => setTimeout(r, LOCK_POLL_MS));
     }
   };
 
