@@ -41,7 +41,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title || "Krikbuzz Live", {
       body: data.body || "Match update",
-      tag: "wicket-alert",
+      tag: data.seq ? `wicket-${data.seq}` : "wicket-alert",
+      renotify: true,
     }),
   );
 });

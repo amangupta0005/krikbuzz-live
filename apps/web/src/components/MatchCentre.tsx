@@ -82,6 +82,10 @@ export function MatchCentre({ matchId }: { matchId: string }) {
   const [summaryBusy, setSummaryBusy] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
 
+  // Wicket alerts status
+  const [alertsStatus, setAlertsStatus] = useState<"idle" | "enabled" | "blocked" | "unsupported">("idle");
+  const [alertsMsg, setAlertsMsg] = useState<string | null>(null);
+
   // Admin simulate
   const [simBusy, setSimBusy] = useState(false);
   const [simMsg, setSimMsg] = useState<string | null>(null);
@@ -123,6 +127,12 @@ export function MatchCentre({ matchId }: { matchId: string }) {
       } catch {
         // ignore invalid cache
       }
+    }
+
+    if ("Notification" in window && Notification.permission === "granted") {
+      setAlertsStatus("enabled");
+    } else if ("Notification" in window && Notification.permission === "denied") {
+      setAlertsStatus("blocked");
     }
 
     const handleOnline = () => setIsOffline(false);
@@ -472,9 +482,25 @@ export function MatchCentre({ matchId }: { matchId: string }) {
   }
 
   async function enableWicketAlerts() {
-    if (typeof window === "undefined" || !("Notification" in window)) return;
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setAlertsStatus("unsupported");
+      setAlertsMsg("This browser does not support notifications.");
+      return;
+    }
+
     const perm = await Notification.requestPermission();
-    if (perm !== "granted") return;
+    if (perm === "denied") {
+      setAlertsStatus("blocked");
+      setAlertsMsg("Notifications are blocked in your browser settings. Allow them for localhost:3005.");
+      return;
+    }
+    if (perm !== "granted") {
+      setAlertsMsg("Notification permission dismissed.");
+      return;
+    }
+
+    setAlertsStatus("enabled");
+    let pushSaved = false;
 
     // Register real Web Push subscription (VAPID) for closed-app notifications
     if ("serviceWorker" in navigator) {
@@ -493,16 +519,32 @@ export function MatchCentre({ matchId }: { matchId: string }) {
             userVisibleOnly: true,
             applicationServerKey,
           });
-          await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/push/subscribe`, {
+          const subRes = await fetch(`${API_URL}/api/matches/${encodeURIComponent(matchId)}/push/subscribe`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(sub.toJSON()),
           });
+          pushSaved = subRes.ok;
         }
       } catch {
         // Fallback to foreground Notification API already handled on wicket event
       }
     }
+
+    // Immediate test confirmation so user sees alerts working right away
+    try {
+      new Notification("Krikbuzz Live — Wicket Alerts ON", {
+        body: "You will be notified whenever a wicket falls.",
+      });
+    } catch {
+      // Service worker path handles display on mobile browsers
+    }
+
+    setAlertsMsg(
+      pushSaved
+        ? "Wicket alerts ON (foreground + closed-app Web Push subscribed). If no popup appeared, check Windows Notification settings / Focus Assist."
+        : "Wicket alerts ON (open-tab notifications active).",
+    );
   }
 
   async function handleLoadSummary() {
@@ -554,8 +596,16 @@ export function MatchCentre({ matchId }: { matchId: string }) {
         </div>
 
         <div className="row">
-          <button type="button" onClick={() => void enableWicketAlerts()}>
-            Wicket Alerts
+          <button
+            type="button"
+            className={alertsStatus === "enabled" ? "primary" : undefined}
+            onClick={() => void enableWicketAlerts()}
+          >
+            {alertsStatus === "enabled"
+              ? "Wicket Alerts ON"
+              : alertsStatus === "blocked"
+                ? "Alerts Blocked"
+                : "Wicket Alerts"}
           </button>
           {user ? (
             <>
@@ -585,6 +635,11 @@ export function MatchCentre({ matchId }: { matchId: string }) {
       </header>
 
       {simMsg && <div className="banner ok">{simMsg}</div>}
+      {alertsMsg && (
+        <div className={`banner ${alertsStatus === "blocked" || alertsStatus === "unsupported" ? "error" : "ok"}`} role="status">
+          {alertsMsg}
+        </div>
+      )}
       {connState === "reconnecting" && (
         <div className="banner warn" role="status">
           Connection lost — reconnecting with backoff and syncing missed balls…
