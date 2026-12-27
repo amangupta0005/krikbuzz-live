@@ -206,7 +206,13 @@ export function startEmbeddedSimulator(
       bowler: d.bowler,
     });
 
-    await redis.publish(matchChannel(matchId), JSON.stringify(ball));
+    const stampedBall = {
+      ...ball,
+      timings: {
+        redisPublishAt: Date.now(),
+      },
+    };
+    await redis.publish(matchChannel(matchId), JSON.stringify(stampedBall));
     logger.info(
       { matchId, seq: ball.seq, innings: ball.innings, over: ball.over, isWicket: ball.isWicket },
       "Embedded simulator ball published",

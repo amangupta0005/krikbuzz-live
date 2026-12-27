@@ -175,6 +175,14 @@ export class MatchWsHub {
     }
 
     if (event.type === "ball") {
+      const receivedAt = Date.now();
+      event = {
+        ...event,
+        timings: {
+          ...event.timings,
+          redisReceiveAt: receivedAt,
+        },
+      };
       await this.handleBallEvent(event);
       return;
     }
@@ -237,7 +245,16 @@ export class MatchWsHub {
     const group = this.clientsByMatch.get(matchId);
     if (!group || group.size === 0) return;
 
-    const payload = JSON.stringify(event);
+    const payload =
+      event.type === "ball"
+        ? JSON.stringify({
+            ...event,
+            timings: {
+              ...event.timings,
+              wsSendAt: Date.now(),
+            },
+          })
+        : JSON.stringify(event);
     for (const client of group) {
       if (client.mode === "buffering") {
         client.buffer.push(event);

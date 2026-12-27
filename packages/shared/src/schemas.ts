@@ -47,6 +47,13 @@ export const BallEventSchema = z.object({
   bowler: z.string().min(1),
   commentary: z.string().nullable().optional(),
   emittedAt: z.string(),
+  timings: z
+    .object({
+      redisPublishAt: z.number().optional(),
+      redisReceiveAt: z.number().optional(),
+      wsSendAt: z.number().optional(),
+    })
+    .optional(),
 });
 export type BallEvent = z.infer<typeof BallEventSchema>;
 

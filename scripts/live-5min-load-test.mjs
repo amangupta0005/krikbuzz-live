@@ -122,7 +122,32 @@ async function main() {
             if (Number.isFinite(emittedUtc)) {
               const rawMs = receivedLocal - emittedUtc;
               const correctedMs = Math.max(0, rawMs - clientOffsetMs);
-              deliveries.push({ seq: msg.seq, rawMs, correctedMs });
+              const t = msg.timings ?? {};
+              const dbToPubMs =
+                typeof t.redisPublishAt === "number" ? t.redisPublishAt - emittedUtc : null;
+              const pubSubMs =
+                typeof t.redisReceiveAt === "number" && typeof t.redisPublishAt === "number"
+                  ? t.redisReceiveAt - t.redisPublishAt
+                  : null;
+              const recvToSendMs =
+                typeof t.wsSendAt === "number" && typeof t.redisReceiveAt === "number"
+                  ? t.wsSendAt - t.redisReceiveAt
+                  : null;
+              const netMs =
+                typeof t.wsSendAt === "number"
+                  ? receivedLocal - clientOffsetMs - t.wsSendAt
+                  : null;
+              deliveries.push({
+                seq: msg.seq,
+                server: idx === 0 ? "server-1" : "server-2",
+                client: i,
+                rawMs,
+                correctedMs,
+                dbToPubMs,
+                pubSubMs,
+                recvToSendMs,
+                netMs,
+              });
             }
           }
         });
@@ -153,7 +178,18 @@ async function main() {
   const checkedDeliveries = deliveries.filter((d) => checkedSet.has(d.seq));
   const rawLatencies = checkedDeliveries.map((d) => d.rawMs).sort((a, b) => a - b);
   const correctedLatencies = checkedDeliveries.map((d) => d.correctedMs).sort((a, b) => a - b);
-  const over1000Ms = correctedLatencies.filter((ms) => ms > 1000).length;
+  const slowDeliveries = checkedDeliveries
+    .filter((d) => d.correctedMs > 1000)
+    .sort((a, b) => b.correctedMs - a.correctedMs);
+
+  const stageStats = (key) => {
+    const vals = checkedDeliveries
+      .map((d) => d[key])
+      .filter((v) => typeof v === "number")
+      .sort((a, b) => a - b);
+    if (vals.length === 0) return "n/a";
+    return `p50=${percentile(vals, 50)}ms p95=${percentile(vals, 95)}ms max=${Math.round(vals[vals.length - 1])}ms`;
+  };
 
   console.log("\n=== 5-MINUTE LIVE RENDER 50-CLIENT WSS LOAD TEST (MS CALIBRATED) ===");
   console.log(`Duration:           ${actualDurationSec} s`);
@@ -162,12 +198,28 @@ async function main() {
   console.log(`Seqs checked:       ${checkedSeqs.length} (${checkedSeqs[0]}..${checkedSeqs[checkedSeqs.length - 1]}) -> ${checkedDeliveries.length} deliveries (1 boundary seq excluded)`);
   console.log(`Missed balls:       ${missedBalls}`);
   console.log(`Duplicate balls:    ${duplicateBalls}`);
-  console.log(`Deliveries >1000ms: ${over1000Ms}`);
+  console.log(`Deliveries >1000ms: ${slowDeliveries.length}`);
   console.log(`Raw p50/p95/max:    ${percentile(rawLatencies, 50)} / ${percentile(rawLatencies, 95)} / ${Math.round(rawLatencies[rawLatencies.length - 1] ?? 0)} ms`);
   console.log(`Corrected p50:      ${percentile(correctedLatencies, 50)} ms`);
   console.log(`Corrected p95:      ${percentile(correctedLatencies, 95)} ms`);
   console.log(`Corrected p99:      ${percentile(correctedLatencies, 99)} ms`);
   console.log(`Corrected max:      ${Math.round(correctedLatencies[correctedLatencies.length - 1] ?? 0)} ms`);
+  console.log("\n--- Stage Breakdown ---");
+  console.log(`DB->RedisPublish:   ${stageStats("dbToPubMs")}`);
+  console.log(`RedisPub->Receive:  ${stageStats("pubSubMs")}`);
+  console.log(`Receive->WsSend:    ${stageStats("recvToSendMs")}`);
+  console.log(`WsSend->ClientNet:  ${stageStats("netMs")}`);
+
+  if (slowDeliveries.length > 0) {
+    const slowSeqs = [...new Set(slowDeliveries.map((d) => d.seq))].sort((a, b) => a - b);
+    const slowServers = [...new Set(slowDeliveries.map((d) => d.server))].sort();
+    console.log(`\n--- Slow Deliveries (>1000ms): ${slowDeliveries.length} total, ${slowSeqs.length} unique seq(s) [${slowSeqs.join(",")}], servers [${slowServers.join(",")}] ---`);
+    for (const d of slowDeliveries) {
+      console.log(
+        `  seq=${d.seq} server=${d.server} client=${d.client} total=${Math.round(d.correctedMs)}ms (dbToPub=${d.dbToPubMs} pubSub=${d.pubSubMs} recvToSend=${d.recvToSendMs} net=${Math.round(d.netMs ?? 0)})`,
+      );
+    }
+  }
 }
 
 main().catch((err) => {
