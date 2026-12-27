@@ -72,7 +72,11 @@ A real-time cricket match centre built as a TypeScript monorepo (`packages/share
 ## Test Results (All Real Runs, Including Failures)
 
 ### Unit, Contract, E2E & Failover
-- **Unit tests (`npm test`):** **4 files, 20/20 passed** (scoring reducer, prediction scoring, facts/injection validator, 0-subscriber commentary guard, `3000 ms` moderation timeout fallback).
+- **Commentary quota & live AI share (`f3f5f99`):**
+  - Capped commentary LLM calls at **`8/min`** (`4/min` max for normal balls, reserving headroom for **wickets & boundaries** and keeping quota free for moderation/Ask) with a **`60 s` cooldown on `HTTP 429`**.
+  - **50-client connect time:** **`789 ms`** (`50/50` clients receiving balls, `0` closes).
+  - **Measured live AI commentary share right after rollout (`65 s` window, `26` balls):** **`0 / 26` (`0.0%`) LLM, `26 / 26` (`100%`) template** — Gemini free-tier daily quota was exhausted by the earlier unthrottled `24/min` commentary loop. Both moderation (`92 ms` → `fallback_approved`, `fallbackUsed: true`) and Ask (`502 ms` → deterministic `facts` answer) degraded gracefully with zero errors and zero ball delays.
+  - **Unit tests (`npm test`):** **4 files, 22/22 passed** (including per-minute cap, wicket/boundary priority, and `429` cooldown tests).
 - **GitHub Actions CI/CD:** Run `52099547804` — all 3 jobs passed (`Build & Unit Tests`, `Contract, Load & Playwright E2E`, `Deploy`).
 - **Live contract tests on Aiven + Render (`scripts/contract-test.mjs`, incl. admin login + simulate):** **ALL PASSED**.
 - **Live 30s offline `wss://` reconnect on Aiven + Render (`scripts/verify-specifics.mjs`):** **PASSED** — received `12` balls (`27..38`), `0` missed, `0` duplicates; Ask matched scorecard (`32/1`, `4.0` ov); unsupported & prompt-injection refused; VAPID key active.
